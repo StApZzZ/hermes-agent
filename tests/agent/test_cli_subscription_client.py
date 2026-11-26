@@ -257,3 +257,33 @@ def test_calls_written_after_the_first_batch_are_never_run(client_factory, engin
     message = client.chat.completions.create(messages=[{"role":"user","content":"pwd"}], tools=_TERMINAL).choices[0].message
     assert [call.id for call in message.tool_calls] == ["fixture_call"]
     assert not message.content
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_an_interrupt_ends_the_running_cli_and_keeps_the_client_usable(client_factory, engine):
+    """Live, an interrupted claude-cli call ran on after the user's next message (the abort found no sockets)."""
+    import threading
+    import time
+
+    client, _ = client_factory(engine, "timeout")
+    errors = []
+
+    def call():
+        try:
+            client.chat.completions.create(messages=[{"role":"user","content":"slow"}], timeout=60)
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=call)
+    worker.start()
+    deadline = time.monotonic() + 20
+    while not client._processes and time.monotonic() < deadline:
+        time.sleep(0.05)
+    started = time.monotonic()
+    client.cancel()
+    worker.join(20)
+    assert not worker.is_alive() and time.monotonic() - started < 10
+    assert errors and not isinstance(errors[0], TimeoutError)
+    assert not client._processes
+    client.args[-1] = "text"
+    assert client.chat.completions.create(messages=[{"role":"user","content":"hi"}]).choices[0].message.content

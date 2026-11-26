@@ -80,6 +80,13 @@ class SubscriptionCLIClient:
     def close(self) -> None:
         with self._lock:
             self.is_closed = True
+        self.cancel()
+
+    def cancel(self) -> None:
+        """Cross-thread abort (a new user message, the stale detector): end the in-flight CLI runs so
+        they stop spending the subscription; the owning call then fails, and the client stays usable.
+        Without it the abort found no sockets and an interrupted CLI ran on to its own end."""
+        with self._lock:
             processes = tuple(self._processes)
         for proc in processes:
             terminate_process(proc)
