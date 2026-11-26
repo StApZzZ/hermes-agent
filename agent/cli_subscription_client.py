@@ -29,6 +29,7 @@ from agent.cli_subscription_process import (
     GEMINI_POLICY, CLIReportedError, cli_argv, completion_usage, decode_result, subscription_env,
     terminate_process, timeout_seconds, validate_gemini_auth,
 )
+from agent.cli_subscription_stream import read_claude_stream, tool_batch_end
 
 
 def request_parts(messages: list[dict], tools: list[dict] | None, tool_choice: Any, response_format: Any) -> tuple[str, str]:
@@ -95,19 +96,19 @@ class SubscriptionCLIClient:
             policy = Path(work) / "deny-native-tools.toml"
             policy.write_text(GEMINI_POLICY, encoding="utf-8")
             system_path = None
-            stream_json = bool(images) and self.engine == "claude"
+            stream_input = bool(images) and self.engine == "claude"
             image_paths = write_image_files(Path(work), images) if images and self.engine == "codex" else []
             if self.engine == "claude":
                 # Only Claude's cache breakpoint needs a separate system prompt; the others cache
                 # the stable stdin prefix on their own. A file keeps the text out of the process table.
                 system_path = Path(work) / "system-prompt.txt"
                 system_path.write_text(system, encoding="utf-8")
-                prompt = claude_stream_input(conversation, images) if stream_json else conversation
+                prompt = claude_stream_input(conversation, images) if stream_input else conversation
             else:
                 prompt = system + "\n\n" + conversation
             argv = cli_argv(self.engine, self.command, self.args, model, policy_path=str(policy),
                             system_path=str(system_path) if system_path else None,
-                            image_paths=image_paths, stream_json=stream_json)
+                            image_paths=image_paths, stream_input=stream_input)
             with self._lock:
                 if self.is_closed:
                     raise RuntimeError("Subscription CLI client is closed")
@@ -118,7 +119,12 @@ class SubscriptionCLIClient:
                 self._processes.add(proc)
             try:
                 try:
-                    stdout, _stderr = proc.communicate(prompt, timeout=timeout_seconds(timeout))
+                    if self.engine == "claude":
+                        stdout, early, usage = read_claude_stream(proc, prompt, timeout_seconds(timeout))
+                        if early is not None:
+                            return early, usage
+                    else:
+                        stdout, _stderr = proc.communicate(prompt, timeout=timeout_seconds(timeout))
                 except subprocess.TimeoutExpired as exc:
                     raise TimeoutError(f"{self.engine} CLI completion timed out") from exc
                 if proc.returncode:
@@ -126,13 +132,13 @@ class SubscriptionCLIClient:
                     # stderr is never surfaced: CLI diagnostics may contain device codes or OAuth
                     # URLs, and authentication happens in the user's native terminal.
                     try:
-                        decode_result(self.engine, stdout, stream_json=stream_json)
+                        decode_result(self.engine, stdout)
                     except CLIReportedError:
                         raise
                     except RuntimeError:
                         pass
                     raise RuntimeError(f"{self.engine} CLI exited with code {proc.returncode}; check its native login/status.")
-                return decode_result(self.engine, stdout, stream_json=stream_json)
+                return decode_result(self.engine, stdout)
             finally:
                 terminate_process(proc)
                 release_process_group_once_empty(proc.pid, proc=proc)
@@ -149,7 +155,9 @@ class SubscriptionCLIClient:
             raise ValueError(f"{self.engine}-cli cannot see images; use claude-cli or codex-cli for image recognition.")
         system, conversation = request_parts(messages, tools, tool_choice, response_format)
         text, usage = self._run(system, conversation, model, timeout, images)
-        calls, content = extract_tool_calls_from_text(text)
+        # Calls written after the first batch were built on results the model invented (live, one wrote
+        # "[snapshot unchanged]" over a real script); only the first batch runs, the rest is dropped.
+        calls, content = extract_tool_calls_from_text(text[:tool_batch_end(text)])
         if not calls and not content:
             raise RuntimeError(f"{self.engine} CLI returned an empty completion")
         message = SimpleNamespace(content=content, tool_calls=calls, reasoning=None, reasoning_content=None, reasoning_details=None)

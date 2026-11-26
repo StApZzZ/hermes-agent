@@ -33,22 +33,50 @@ if mode == "malformed":
 if mode == "failed":
     print("secret-device-code-must-not-escape", file=sys.stderr)
     print(json.dumps({"type":"turn.failed", "error":{"message":"You've hit your usage limit."}}) if engine=="codex" else
-          json.dumps({"is_error":True, "result":"You've hit your usage limit."}) if engine=="claude" else
+          json.dumps({"type":"result", "is_error":True, "result":"You've hit your usage limit."}) if engine=="claude" else
           json.dumps({"error":{"type":"Error", "message":"You've hit your usage limit."}}))
     # Real CLIs exit non-zero on a failed turn and still print the structured error.
     sys.exit(1)
-if mode == "tool":
-    result = '<tool_call>' + json.dumps({"id":"fixture_call","type":"function",
-        "function":{"name":"terminal","arguments":json.dumps({"command":"pwd"})}}) + '</tool_call>'
+
+
+def tool_call(call_id, command):
+    return '<tool_call>' + json.dumps({"id":call_id,"type":"function",
+        "function":{"name":"terminal","arguments":json.dumps({"command":command})}}) + '</tool_call>'
+
+
+# What the model wrote after its calls when it did not stop: invented results, then more calls.
+RUNAWAY_TAIL = '\n\n<tool_result>(empty)</tool_result>\nEven echo returned nothing.\n' + tool_call("again", "echo hi")
+if mode in ("tool", "runaway"):
+    result = tool_call("fixture_call", "pwd")
+elif mode == "parallel":
+    result = tool_call("first", "pwd") + "\n" + tool_call("second", "date")
+elif mode == "max_tokens":
+    result = "A long answer cut by the output cap"
 else:
     result = "Привет from " + engine
+written = result + (RUNAWAY_TAIL if mode in ("runaway", "parallel") else "")
+
+
+def stream_event(event):
+    print(json.dumps({"type":"stream_event", "event":event}), flush=True)
+
+
 if engine == "codex":
-    print(json.dumps({"type":"item.completed", "item":{"type":"agent_message", "text":result}}))
+    print(json.dumps({"type":"item.completed", "item":{"type":"agent_message", "text":written}}))
     print(json.dumps({"type":"turn.completed", "usage":{"input_tokens":12,"output_tokens":3,"cached_input_tokens":4}}))
-elif stream_json:
-    print(json.dumps({"type":"system", "subtype":"init"}))
-    print(json.dumps({"type":"result", "subtype":"success", "is_error":False, "result":result,
+elif engine == "claude":
+    print(json.dumps({"type":"system", "subtype":"init"}), flush=True)
+    stream_event({"type":"message_start", "message":{"usage":{"input_tokens":12,"output_tokens":1}}})
+    stream_event({"type":"content_block_start", "index":0, "content_block":{"type":"text","text":""}})
+    for i in range(0, len(written), 7):  # small chunks split tags the way real deltas do
+        stream_event({"type":"content_block_delta", "index":0, "delta":{"type":"text_delta","text":written[i:i + 7]}})
+    if mode == "max_tokens":
+        stream_event({"type":"message_delta", "delta":{"stop_reason":"max_tokens"}, "usage":{"output_tokens":128000}})
+    if mode in ("runaway", "parallel", "max_tokens"):
+        threading.Event().wait()  # the real CLI writes on for minutes, or resumes the cut message
+    stream_event({"type":"message_delta", "delta":{"stop_reason":"end_turn"}, "usage":{"output_tokens":3}})
+    print(json.dumps({"type":"result", "subtype":"success", "is_error":False, "result":written,
                       "usage":{"input_tokens":12,"output_tokens":3}}))
 else:
-    print(json.dumps({"result" if engine=="claude" else "response":result,
+    print(json.dumps({"response":written,
                       "usage":{"input_tokens":12,"output_tokens":3}}))

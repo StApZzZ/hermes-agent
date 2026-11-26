@@ -149,10 +149,10 @@ def test_images_reach_the_cli_as_real_image_input(client_factory, engine):
     assert not any(base64.b64encode(_PNG).decode() in arg for arg in payload["argv"])
 
 
-def test_text_only_claude_turns_keep_the_plain_json_wire(client_factory):
+def test_text_only_claude_turns_send_plain_text_input(client_factory):
     client, capture = client_factory("claude")
     client.chat.completions.create(messages=[{"role":"user","content":"hi"}])
-    assert "stream-json" not in json.loads(capture.read_text())["argv"]
+    assert "--input-format" not in json.loads(capture.read_text())["argv"]
 
 
 def test_gemini_refuses_images_instead_of_dropping_them(client_factory):
@@ -224,3 +224,36 @@ def test_claude_switches_models_on_a_safeguard_flag_instead_of_pausing(client_fa
     argv = json.loads(capture.read_text())["argv"]
     settings = json.loads(argv[argv.index("--settings") + 1])
     assert settings == {"forceLoginMethod": "claudeai", "switchModelsOnFlag": True}
+
+
+_TERMINAL = [{"type":"function","function":{"name":"terminal","parameters":{"type":"object"}}}]
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("runaway", ["fixture_call"]), ("parallel", ["first", "second"])])
+def test_claude_stops_at_its_first_tool_call_batch_instead_of_writing_on(client_factory, mode, expected):
+    """Live, Claude kept writing past its call, invented empty results and ran 13-15 minutes to its
+    output cap; the fixture CLI never exits by itself, so only an early stop returns within the timeout."""
+    client, _ = client_factory("claude", mode)
+    result = client.chat.completions.create(messages=[{"role":"user","content":"pwd"}], tools=_TERMINAL, timeout=20)
+    message = result.choices[0].message
+    assert [call.id for call in message.tool_calls] == expected
+    assert result.choices[0].finish_reason == "tool_calls"
+    assert not message.content
+    assert not client._processes
+
+
+def test_claude_message_cut_by_the_output_cap_is_not_resumed(client_factory):
+    client, _ = client_factory("claude", "max_tokens")
+    result = client.chat.completions.create(messages=[{"role":"user","content":"long"}], timeout=20)
+    assert result.choices[0].message.content == "A long answer cut by the output cap"
+    assert result.usage.completion_tokens == 128000
+    assert not client._processes
+
+
+@pytest.mark.parametrize("engine", ["codex", "gemini"])
+def test_calls_written_after_the_first_batch_are_never_run(client_factory, engine):
+    """Live, a call written after invented results overwrote a real script with "[snapshot unchanged]"."""
+    client, _ = client_factory(engine, "runaway")
+    message = client.chat.completions.create(messages=[{"role":"user","content":"pwd"}], tools=_TERMINAL).choices[0].message
+    assert [call.id for call in message.tool_calls] == ["fixture_call"]
+    assert not message.content

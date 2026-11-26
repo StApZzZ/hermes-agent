@@ -28,15 +28,17 @@ priority = 999
 
 
 def cli_argv(engine: str, command: str, args: list[str], model: str, *, policy_path: str,
-             system_path: str | None = None, image_paths: list[str] = (), stream_json: bool = False) -> list[str]:
-    """No shell, prompt argument or permission-bypass flag crosses this boundary. ``stream_json``
-    makes Claude read one stream-json user message (how it takes images) and answer in stream-json."""
+             system_path: str | None = None, image_paths: list[str] = (), stream_input: bool = False) -> list[str]:
+    """No shell, prompt argument or permission-bypass flag crosses this boundary. Claude always answers
+    as a stream of partial messages (``cli_subscription_stream`` stops it at a finished tool-call batch);
+    ``stream_input`` makes it read one stream-json user message, which is how it takes images."""
     tails = {
         "codex": ["exec", "--json", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
                   "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
                   "-c", 'web_search="disabled"', "-c", "features.shell_tool=false"],
-        "claude": ["--print", *(("--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
-                                 if stream_json else ("--output-format", "json")), "--no-session-persistence", "--restricted",
+        "claude": ["--print", *(("--input-format", "stream-json") if stream_input else ()),
+                   "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                   "--no-session-persistence", "--restricted",
                    "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                    "--disallowedTools", "mcp__*", "--disable-slash-commands",
                    # A safeguard flag switches to another Claude model at once instead of pausing the run.
@@ -138,7 +140,7 @@ def _stream_result(stdout: str) -> str:
     return json.dumps(results[-1])
 
 
-def decode_result(engine: str, stdout: str, *, stream_json: bool = False) -> tuple[str, dict | None]:
+def decode_result(engine: str, stdout: str) -> tuple[str, dict | None]:
     if engine == "codex":
         rows = [_object(line) for line in stdout.splitlines() if line.strip()]
         failed = [row for row in rows if row.get("type") in {"error", "turn.failed"}]
@@ -151,7 +153,7 @@ def decode_result(engine: str, stdout: str, *, stream_json: bool = False) -> tup
         text = "\n".join(str(row["item"].get("text") or "") for row in rows
                          if row.get("type") == "item.completed" and row.get("item", {}).get("type") == "agent_message")
         return text, completed[-1].get("usage")
-    data = _object(_stream_result(stdout) if stream_json else stdout)
+    data = _object(_stream_result(stdout) if engine == "claude" else stdout)
     if data.get("is_error") or data.get("error"):
         raise CLIReportedError(f"{engine} CLI reported an error" + _reported_error(data, "result")
                            + "; no HTTP fallback was attempted.")
