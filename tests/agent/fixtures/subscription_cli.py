@@ -46,14 +46,16 @@ def tool_call(call_id, command):
 
 # What the model wrote after its calls when it did not stop: invented results, then more calls.
 RUNAWAY_TAIL = '\n\n<tool_result>(empty)</tool_result>\nEven echo returned nothing.\n' + tool_call("again", "echo hi")
-if mode in ("tool", "runaway"):
-    result = tool_call("fixture_call", "pwd")
-elif mode == "parallel":
-    result = tool_call("first", "pwd") + "\n" + tool_call("second", "date")
-elif mode == "max_tokens":
-    result = "A long answer cut by the output cap"
-else:
-    result = "Привет from " + engine
+RESULTS = {
+    "tool": tool_call("fixture_call", "pwd"),
+    "runaway": tool_call("fixture_call", "pwd"),
+    "parallel": tool_call("first", "pwd") + "\n" + tool_call("second", "date"),
+    # A degenerate answer: the same call over and over until the output cap.
+    "repeat": '<invoke name="terminal"><parameter name="command">pwd</parameter></invoke>\n' * 40,
+    "named": "<terminal><command>pwd</command></terminal>",  # the tool's own name as the tag
+    "max_tokens": "A long answer cut by the output cap",
+}
+result = RESULTS.get(mode, "Привет from " + engine)
 written = result + (RUNAWAY_TAIL if mode in ("runaway", "parallel") else "")
 
 
@@ -72,7 +74,7 @@ elif engine == "claude":
         stream_event({"type":"content_block_delta", "index":0, "delta":{"type":"text_delta","text":written[i:i + 7]}})
     if mode == "max_tokens":
         stream_event({"type":"message_delta", "delta":{"stop_reason":"max_tokens"}, "usage":{"output_tokens":128000}})
-    if mode in ("runaway", "parallel", "max_tokens"):
+    if mode in ("runaway", "parallel", "max_tokens", "repeat"):
         threading.Event().wait()  # the real CLI writes on for minutes, or resumes the cut message
     stream_event({"type":"message_delta", "delta":{"stop_reason":"end_turn"}, "usage":{"output_tokens":3}})
     print(json.dumps({"type":"result", "subtype":"success", "is_error":False, "result":written,

@@ -21,6 +21,7 @@ from agent.acp_openai_bridge import (
     completion_to_stream_chunks,
     extract_tool_calls_from_text,
     render_tool_bridge_sections,
+    tool_specs_from_openai_tools,
 )
 from agent.cli_subscription_images import (
     IMAGE_ENGINES, CLIImage, claude_stream_input, detach_images, write_image_files,
@@ -92,7 +93,7 @@ class SubscriptionCLIClient:
             terminate_process(proc)
 
     def _run(self, system: str, conversation: str, model: str, timeout: Any,
-             images: list[CLIImage] = ()) -> tuple[str, dict | None]:
+             images: list[CLIImage] = (), tool_names: frozenset[str] = frozenset()) -> tuple[str, dict | None]:
         from hermes_cli._subprocess_compat import windows_hide_flags
 
         env = subscription_env()
@@ -127,7 +128,7 @@ class SubscriptionCLIClient:
             try:
                 try:
                     if self.engine == "claude":
-                        stdout, early, usage = read_claude_stream(proc, prompt, timeout_seconds(timeout))
+                        stdout, early, usage = read_claude_stream(proc, prompt, timeout_seconds(timeout), tool_names)
                         if early is not None:
                             return early, usage
                     else:
@@ -161,10 +162,11 @@ class SubscriptionCLIClient:
         if images and self.engine not in IMAGE_ENGINES:
             raise ValueError(f"{self.engine}-cli cannot see images; use claude-cli or codex-cli for image recognition.")
         system, conversation = request_parts(messages, tools, tool_choice, response_format)
-        text, usage = self._run(system, conversation, model, timeout, images)
+        tool_names = frozenset(spec["name"] for spec in tool_specs_from_openai_tools(tools))
+        text, usage = self._run(system, conversation, model, timeout, images, tool_names)
         # Calls written after the first batch were built on results the model invented (live, one wrote
         # "[snapshot unchanged]" over a real script); only the first batch runs, the rest is dropped.
-        calls, content = extract_tool_calls_from_text(text[:tool_batch_end(text)])
+        calls, content = extract_tool_calls_from_text(text[:tool_batch_end(text, tool_names)], tool_names)
         if not calls and not content:
             raise RuntimeError(f"{self.engine} CLI returned an empty completion")
         message = SimpleNamespace(content=content, tool_calls=calls, reasoning=None, reasoning_content=None, reasoning_details=None)

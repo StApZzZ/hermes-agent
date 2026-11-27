@@ -255,3 +255,16 @@ def test_copilot_prompt_still_carries_the_contract_and_the_tools():
     assert '"name": "memory"' in prompt
     assert '"name": "read_file"' in prompt  # copilot forwards everything
     assert "hi" in prompt
+
+
+def test_a_call_named_by_its_own_tag_runs_for_offered_tools_only():
+    """Live, Claude answered ``<browser_exec><code>…</code><timeout_s>400</timeout_s></browser_exec>``;
+    unparsed, the raw markup went to Telegram as the final answer and the task stopped there."""
+    code = 'print(json.dumps({"a": 1}))'
+    text = f"<browser_exec><code>{code}</code><timeout_s>400</timeout_s></browser_exec>\nInvented result"
+    calls, cleaned = extract_tool_calls_from_text(text, {"browser_exec", "terminal"})
+    assert [c.function.name for c in calls] == ["browser_exec"]
+    assert json.loads(calls[0].function.arguments) == {"code": code, "timeout_s": 400}
+    assert cleaned == ""
+    # Without that tool on offer the same text is an answer, kept whole.
+    assert extract_tool_calls_from_text(text, {"terminal"}) == ([], text.strip())

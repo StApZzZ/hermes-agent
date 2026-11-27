@@ -242,6 +242,24 @@ def test_claude_stops_at_its_first_tool_call_batch_instead_of_writing_on(client_
     assert not client._processes
 
 
+def test_claude_repeating_one_call_is_stopped_with_that_call_run_once(client_factory):
+    """Live, one answer repeated the same browser_exec call 180 times for 14 minutes, to its output cap."""
+    client, _ = client_factory("claude", "repeat")
+    result = client.chat.completions.create(messages=[{"role":"user","content":"pwd"}], tools=_TERMINAL, timeout=20)
+    calls = result.choices[0].message.tool_calls
+    assert [(c.function.name, json.loads(c.function.arguments)) for c in calls] == [("terminal", {"command": "pwd"})]
+    assert not client._processes
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_a_call_named_by_its_tool_tag_runs_instead_of_reaching_the_user(client_factory, engine):
+    client, _ = client_factory(engine, "named")
+    result = client.chat.completions.create(messages=[{"role":"user","content":"pwd"}], tools=_TERMINAL, timeout=20)
+    message = result.choices[0].message
+    assert [(c.function.name, json.loads(c.function.arguments)) for c in message.tool_calls] == [("terminal", {"command": "pwd"})]
+    assert result.choices[0].finish_reason == "tool_calls" and not message.content
+
+
 def test_claude_message_cut_by_the_output_cap_is_not_resumed(client_factory):
     client, _ = client_factory("claude", "max_tokens")
     result = client.chat.completions.create(messages=[{"role":"user","content":"long"}], timeout=20)

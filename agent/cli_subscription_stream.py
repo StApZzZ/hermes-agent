@@ -10,6 +10,7 @@ soon as the first batch of calls is complete, and when the first message runs ou
 
 from __future__ import annotations
 
+import functools
 import json
 import queue
 import re
@@ -17,32 +18,53 @@ import subprocess
 import threading
 import time
 
-from agent.acp_openai_bridge import INVOKE_BLOCK_RE, TOOL_CALL_BLOCK_RE
+from agent.acp_openai_bridge import INVOKE_BLOCK_RE, TOOL_CALL_BLOCK_RE, named_tag_block_re
 
-_CALL_BLOCK_RE = re.compile(f"{TOOL_CALL_BLOCK_RE.pattern}|{INVOKE_BLOCK_RE.pattern}", re.DOTALL)
-# Inside one batch: whitespace, further call blocks, and the opening wrapper of native markup.
-_BATCH_STEP_RE = re.compile(rf"\s*(?:{_CALL_BLOCK_RE.pattern}|<(?:\w+:)?function_calls>)", re.DOTALL)
+_CALL_BLOCK = f"{TOOL_CALL_BLOCK_RE.pattern}|{INVOKE_BLOCK_RE.pattern}"
 # Native markup closes its batch explicitly; whatever follows was written without the results.
 _BATCH_CLOSE_RE = re.compile(r"\s*</(?:\w+:)?function_calls>")
-_CALL_OPEN_RE = re.compile(r"<(?:\w+:)?(?:tool_call|invoke|function_calls)\b")
+_CALL_OPEN = r"<(?:\w+:)?(?:tool_call|invoke|function_calls)\b"
 _LONGEST_OPENER = len("</function_calls>")
+# Live (27.11), with no stop after its calls the model wrote their results itself as more calls
+# (``<invoke name="tool_result">…``) and went on with calls built on them; another answer repeated one
+# browser_exec call 180 times until its 128k output cap (14 minutes). Either one ends the batch.
+_INVENTED_RESULT_RE = re.compile(r'<(?:\w+:)?invoke name="(?:tool|function)_results?"')
 
 
-def tool_batch_end(text: str) -> int | None:
+@functools.lru_cache(maxsize=16)
+def _batch_patterns(tool_names: frozenset[str]) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str], int]:
+    """``(call block, one batch step, call opener, longest opener)`` for the offered tool names."""
+    block, opener, longest = _CALL_BLOCK, _CALL_OPEN, _LONGEST_OPENER
+    if (named := named_tag_block_re(tool_names)) is not None:
+        block = f"{block}|{named.pattern}"
+        opener += "|<(?:" + "|".join(re.escape(name) for name in tool_names) + ")>"
+        longest = max(longest, max(map(len, tool_names)) + 2)
+    # Inside one batch: whitespace, further call blocks, and the opening wrapper of native markup.
+    step = rf"\s*(?:{block}|<(?:\w+:)?function_calls>)"
+    return re.compile(block, re.DOTALL), re.compile(step, re.DOTALL), re.compile(opener), longest
+
+
+def tool_batch_end(text: str, tool_names: frozenset[str] = frozenset()) -> int | None:
     """End offset of the first complete batch of tool calls once text that is not another call follows
-    it (or an explicit ``</function_calls>`` closes it); None while the batch may still grow."""
-    first = _CALL_BLOCK_RE.search(text)
+    it (or an explicit ``</function_calls>`` closes it, or the model repeats a call or writes a result);
+    None while the batch may still grow."""
+    block_re, step_re, open_re, longest = _batch_patterns(frozenset(tool_names))
+    first = block_re.search(text)
     if first is None:
         return None
-    end = first.end()
-    while (step := _BATCH_STEP_RE.match(text, end)) is not None:
+    end, seen = first.end(), {first.group(0)}
+    while (step := step_re.match(text, end)) is not None:
+        written = step.group(0).strip()
+        if written in seen or _INVENTED_RESULT_RE.match(written):
+            return end
+        seen.add(written)
         end = step.end()
     if (close := _BATCH_CLOSE_RE.match(text, end)) is not None:
         return close.end()
     tail = text[end:].lstrip()
-    if not tail or _CALL_OPEN_RE.match(tail):
+    if not tail or open_re.match(tail):
         return None
-    if tail.startswith("<") and ">" not in tail and len(tail) < _LONGEST_OPENER:
+    if tail.startswith("<") and ">" not in tail and len(tail) < longest:
         return None  # a tag still being written may open the next call
     return end
 
@@ -67,7 +89,8 @@ def _pump(stream, sink: queue.Queue | None) -> None:
         sink.put(None)
 
 
-def read_claude_stream(proc: subprocess.Popen, prompt: str, timeout: float) -> tuple[str, str | None, dict | None]:
+def read_claude_stream(proc: subprocess.Popen, prompt: str, timeout: float,
+                       tool_names: frozenset[str] = frozenset()) -> tuple[str, str | None, dict | None]:
     """``(stdout read, early text, usage)``. ``early text`` is the answer up to the end of its first
     complete tool-call batch, or the whole first message when it hit ``max_tokens``; it is None when the
     CLI finished by itself, and the caller then decodes the CLI's own result record from stdout.
@@ -99,7 +122,7 @@ def read_claude_stream(proc: subprocess.Popen, prompt: str, timeout: float) -> t
             text, usage = "", dict((event.get("message") or {}).get("usage") or {})
         elif kind == "content_block_delta" and (event.get("delta") or {}).get("type") == "text_delta":
             text += event["delta"].get("text") or ""
-            if (cut := tool_batch_end(text)) is not None:
+            if (cut := tool_batch_end(text, tool_names)) is not None:
                 return "".join(out), text[:cut], usage
         elif kind == "message_delta":
             usage = {**(usage or {}), **(event.get("usage") or {})}

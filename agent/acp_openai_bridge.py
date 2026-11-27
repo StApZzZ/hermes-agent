@@ -10,6 +10,7 @@ makes Hermes redo finished work.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import uuid
@@ -30,6 +31,11 @@ INVOKE_PARAM_RE = re.compile(r'<(?:\w+:)?parameter name="([^"]+)">(.*?)</(?:\w+:
 # Only whitespace between calls of one turn: a closing </function_calls> ends the turn, and any block
 # after it was written while the model waited for results it could not get (it then "saw" them empty).
 INVOKE_GAP_RE = re.compile(r"\s*")
+# A third shape seen live (Claude via claude-cli, after a context compaction): the tool's own name as the
+# tag, one child tag per argument — ``<browser_exec><code>…</code></browser_exec>``. Unparsed, the raw
+# markup went to Telegram as the final answer and the task stopped there. Only the names of the tools
+# actually offered count, so ordinary XML in an answer is never taken for a call.
+NAMED_TAG_PARAM_RE = re.compile(r"<(\w+)>(.*?)</\1>", re.DOTALL)
 # Free-text parameters stay strings even when they look like JSON (a written .json file's content).
 INVOKE_TEXT_PARAMS = frozenset({"content", "old_string", "new_string", "text", "body", "command", "patch", "code", "query"})
 
@@ -47,6 +53,7 @@ __all__ = [
     "build_openai_tool_call",
     "completion_to_stream_chunks",
     "extract_tool_calls_from_text",
+    "named_tag_block_re",
     "render_tool_bridge_sections",
     "tool_specs_from_openai_tools",
 ]
@@ -163,32 +170,45 @@ def _drop_premature_verdict(calls: list[ChatCompletionMessageToolCall]) -> list[
     return calls
 
 
-def _extract_invoke_calls(text: str) -> tuple[list[ChatCompletionMessageToolCall], str] | None:
-    """Native ``<invoke name=…><parameter name=…>`` markup → tool calls, or None when there is none.
+@functools.lru_cache(maxsize=16)
+def named_tag_block_re(tool_names: frozenset[str]) -> re.Pattern[str] | None:
+    """``<name>…</name>`` for the offered tool names (group ``tag`` = name, ``body`` = argument tags)."""
+    if not tool_names:
+        return None
+    alternatives = "|".join(re.escape(name) for name in sorted(tool_names, key=len, reverse=True))
+    return re.compile(rf"<(?P<tag>{alternatives})>(?P<body>.*?)</(?P=tag)>", re.DOTALL)
 
-    Only the first run of blocks separated by whitespace (one ``function_calls`` turn) is taken: past
-    it the model has kept writing as if the calls had returned — invented or "empty" results and
-    follow-up calls built on them — so the rest of the text is dropped, never executed."""
-    first = INVOKE_BLOCK_RE.search(text)
+
+def _typed_arg(name: str, raw: str) -> Any:
+    if name in INVOKE_TEXT_PARAMS:
+        return raw
+    stripped = raw.strip()
+    if stripped[:1] in ("[", "{"):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw
+    if re.fullmatch(r"-?\d+", stripped):
+        return int(stripped)
+    if stripped in ("true", "false"):
+        return stripped == "true"
+    return raw
+
+
+def _first_markup_run(text: str, block_re: re.Pattern[str], param_re: re.Pattern[str]
+                      ) -> tuple[list[ChatCompletionMessageToolCall], str] | None:
+    """Calls from the first run of ``block_re`` blocks separated only by whitespace (group 1 = tool name,
+    group 2 = argument tags matched by ``param_re``), plus the text before them; None when there is none.
+
+    Only that run is taken: past it the model has kept writing as if the calls had returned — invented
+    or "empty" results and follow-up calls built on them — so the rest of the text is dropped, never run."""
+    first = block_re.search(text)
     if first is None:
         return None
     calls: list[ChatCompletionMessageToolCall] = []
     pos = first.start()
-    while (m := INVOKE_BLOCK_RE.match(text, pos)) is not None:
-        args: dict[str, Any] = {}
-        for p in INVOKE_PARAM_RE.finditer(m.group(2)):
-            name, raw = p.group(1), p.group(2)
-            value: Any = raw
-            if name not in INVOKE_TEXT_PARAMS and raw.strip()[:1] in ("[", "{"):
-                try:
-                    value = json.loads(raw)
-                except ValueError:
-                    pass
-            elif re.fullmatch(r"-?\d+", raw.strip()) and name not in INVOKE_TEXT_PARAMS:
-                value = int(raw.strip())
-            elif raw.strip() in ("true", "false") and name not in INVOKE_TEXT_PARAMS:
-                value = raw.strip() == "true"
-            args[name] = value
+    while (m := block_re.match(text, pos)) is not None:
+        args = {p.group(1): _typed_arg(p.group(1), p.group(2)) for p in param_re.finditer(m.group(2))}
         # Unique per call: the markup carries no id, and a per-response ordinal repeats every turn, so
         # the transcript bound later results to the first turn's call and the model saw them empty.
         calls.append(build_openai_tool_call(call_id=f"invoke_{uuid.uuid4().hex[:16]}", name=m.group(1),
@@ -198,9 +218,17 @@ def _extract_invoke_calls(text: str) -> tuple[list[ChatCompletionMessageToolCall
     return calls, prefix
 
 
-def extract_tool_calls_from_text(text: str) -> tuple[list[ChatCompletionMessageToolCall], str]:
+def _extract_invoke_calls(text: str) -> tuple[list[ChatCompletionMessageToolCall], str] | None:
+    """Native ``<invoke name=…><parameter name=…>`` markup → tool calls, or None when there is none."""
+    return _first_markup_run(text, INVOKE_BLOCK_RE, INVOKE_PARAM_RE)
+
+
+def extract_tool_calls_from_text(
+    text: str, tool_names: Iterable[str] = (),
+) -> tuple[list[ChatCompletionMessageToolCall], str]:
     """Pull ``<tool_call>`` blocks out of an ACP response → ``(tool_calls, cleaned_text)`` with the consumed blocks
-    removed so the assistant message doesn't show raw JSON. Bare-JSON fallback runs only when no XML block parsed."""
+    removed so the assistant message doesn't show raw JSON. Bare-JSON fallback runs only when no XML block parsed;
+    native ``<invoke>`` markup, then ``<tool_name>`` tags for the offered ``tool_names``, only when neither did."""
     if not isinstance(text, str) or not text.strip():
         return [], ""
     extracted: list[ChatCompletionMessageToolCall] = []
@@ -215,6 +243,8 @@ def extract_tool_calls_from_text(text: str) -> tuple[list[ChatCompletionMessageT
             break
     if not extracted:
         invoked = _extract_invoke_calls(text)
+        if invoked is None and (named_re := named_tag_block_re(frozenset(tool_names))) is not None:
+            invoked = _first_markup_run(text, named_re, NAMED_TAG_PARAM_RE)
         if invoked is not None:
             return _drop_premature_verdict(invoked[0]), invoked[1]
     extracted = _drop_premature_verdict(extracted)
