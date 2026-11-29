@@ -904,6 +904,9 @@ gateway:
     info_model: "◆ Model: `{model}`"
     info_provider: "◆ Provider: {provider}"
     info_context: "◆ Context: {tokens} tokens ({source})"
+    info_context_config: "config"
+    info_context_detected: "detected"
+    info_context_default: "fallback, not a detected limit — set model.context_length in config to override"
     info_acting_model: "◆ Acting model (billed for the run): {provider}:{model}"
     info_endpoint: "◆ Endpoint: {url}"
 

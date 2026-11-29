@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ النموذج: `{model}`"
     info_provider: "◆ المزوّد: {provider}"
     info_context: "◆ السياق: {tokens} رمزًا ({source})"
+    info_context_config: "من config"
+    info_context_detected: "مُكتشَف"
+    info_context_default: "قيمة افتراضية وليست حدًا مُكتشَفًا — اضبط model.context_length في config"
     info_acting_model: "◆ النموذج الفعلي (المحاسَب عليه في هذا التشغيل): {provider}:{model}"
     info_endpoint: "◆ نقطة النهاية: {url}"
   proxy:

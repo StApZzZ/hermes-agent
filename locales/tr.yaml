@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ Model: `{model}`"
     info_provider: "◆ Sağlayıcı: {provider}"
     info_context: "◆ Bağlam: {tokens} token ({source})"
+    info_context_config: "config"
+    info_context_detected: "algılandı"
+    info_context_default: "varsayılan değer, algılanmış bir sınır değil — config içinde model.context_length ayarlayın"
     info_acting_model: "◆ Etkin model (çalıştırma için faturalandırılan): {provider}:{model}"
     info_endpoint: "◆ Uç nokta: {url}"
   proxy:

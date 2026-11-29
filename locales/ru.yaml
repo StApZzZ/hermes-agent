@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ Модель: `{model}`"
     info_provider: "◆ Провайдер: {provider}"
     info_context: "◆ Контекст: {tokens} токенов ({source})"
+    info_context_config: "из config"
+    info_context_detected: "определён автоматически"
+    info_context_default: "значение по умолчанию, а не реальный лимит модели — задайте model.context_length в config"
     info_acting_model: "◆ Действующая модель (тарифицируется за запуск): {provider}:{model}"
     info_endpoint: "◆ Конечная точка: {url}"
   proxy:

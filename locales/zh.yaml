@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ 模型：`{model}`"
     info_provider: "◆ 提供方：{provider}"
     info_context: "◆ 上下文：{tokens} tokens（{source}）"
+    info_context_config: "config"
+    info_context_detected: "自动检测"
+    info_context_default: "默认值，并非检测到的上限——请在 config 中设置 model.context_length"
     info_acting_model: "◆ 实际执行模型（本次运行计费）：{provider}:{model}"
     info_endpoint: "◆ 端点：{url}"
   proxy:

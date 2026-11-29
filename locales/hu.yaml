@@ -893,6 +893,9 @@ gateway:
     info_model: "◆ Modell: `{model}`"
     info_provider: "◆ Szolgáltató: {provider}"
     info_context: "◆ Kontextus: {tokens} token ({source})"
+    info_context_config: "config"
+    info_context_detected: "észlelt"
+    info_context_default: "alapértelmezett érték, nem észlelt korlát — állítsd be a model.context_length értéket a configban"
     info_acting_model: "◆ Végrehajtó modell (a futást ez alapján számlázzák): {provider}:{model}"
     info_endpoint: "◆ Végpont: {url}"
   proxy:

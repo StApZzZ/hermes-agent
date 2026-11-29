@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ Modello: `{model}`"
     info_provider: "◆ Provider: {provider}"
     info_context: "◆ Contesto: {tokens} token ({source})"
+    info_context_config: "config"
+    info_context_detected: "rilevato"
+    info_context_default: "valore predefinito, non un limite rilevato — imposta model.context_length nella config"
     info_acting_model: "◆ Modello attivo (addebitato per l'esecuzione): {provider}:{model}"
     info_endpoint: "◆ Endpoint: {url}"
   proxy:

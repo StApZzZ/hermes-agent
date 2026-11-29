@@ -881,6 +881,9 @@ gateway:
     info_model: "◆ モデル: `{model}`"
     info_provider: "◆ プロバイダー: {provider}"
     info_context: "◆ コンテキスト: {tokens} トークン ({source})"
+    info_context_config: "config"
+    info_context_detected: "検出値"
+    info_context_default: "既定値（検出された上限ではありません）— config で model.context_length を設定してください"
     info_acting_model: "◆ 実行モデル (この実行の請求対象): {provider}:{model}"
     info_endpoint: "◆ エンドポイント: {url}"
   proxy:
