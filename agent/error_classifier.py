@@ -132,6 +132,9 @@ _LONG_QUOTA_WINDOW_PATTERNS = (
     "tokens per day", "daily limit", "daily quota", "weekly usage limit", "weekly limit",
     "reached your session usage limit",
 )
+# The subscription CLIs' spent plan window (claude-cli "You've hit your 5-hour limit · resets 10:20am
+# (UTC)", "…your weekly limit", Codex "You've hit your usage limit"): a periodic quota, never billing.
+_SUBSCRIPTION_WINDOW_RE = re.compile(r"\bhit your (?:[\w-]+ ){0,3}limit\b")
 _QUOTA_WINDOW_PATTERNS = _LONG_QUOTA_WINDOW_PATTERNS + ("quota exceeded", "quota_exceeded", "upgrade for higher limits")
 # An account wall on a 403, 404, 429 or status-less body; bare "billing" is not one.
 _ACCOUNT_WALL_PATTERNS = _BILLING_PATTERNS + _QUOTA_WINDOW_PATTERNS + (
@@ -1054,6 +1057,10 @@ def _by_message(c: _Ctx) -> Optional[Verdict]:
         return head
     if _is_byte_size_limit_message(c.msg):
         return _V_PAYLOAD_TOO_LARGE
+    if _SUBSCRIPTION_WINDOW_RE.search(c.msg) and (reset := _rate_limit_reset_seconds(c.msg, c.body, c.headers)):
+        # A spent subscription window reopens at the time it names; retrying before then only
+        # repeats the refusal, so go to the fallback and keep the primary benched until the reset.
+        return _v(_R.rate_limit, **_ROTATE_FALLBACK, error_context={"reset_at": time.time() + reset})
     if any(p in c.msg for p in _LONG_QUOTA_WINDOW_PATTERNS):
         return _V_RATE_LIMIT if _has_usage_limit_transient_signal(c.msg, c.body, c.headers) else _V_BILLING
     if _account_gates_model(c.msg):

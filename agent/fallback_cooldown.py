@@ -90,6 +90,14 @@ def _arm_rate_limit_cooldown(
     return backoff_seconds
 
 
+def primary_retry_note(agent) -> str:
+    """Fallback-notice tail naming when the benched primary may be retried: "~15h" for a spent
+    subscription window rather than a raw second count."""
+    from agent.retry_utils import format_reset_window
+    remaining = format_reset_window(max(0.0, agent._rate_limited_until - time.monotonic()))
+    return f" Primary retry eligible in {remaining}; recovery is not guaranteed."
+
+
 def _mark_entitlement_rejected_model(agent, api_error) -> bool:
     """Record a Codex ChatGPT-account 400 that rejects the current model for this account.
 

@@ -4,11 +4,12 @@ Jittered delays (vs. fixed exponential) prevent thundering-herd retry spikes
 when many sessions hit the same rate-limited provider concurrently.
 """
 
+import functools
 import random
 import re
 import threading
 import time
-from datetime import datetime, timezone, UTC
+from datetime import datetime, timedelta, timezone, UTC
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
 
@@ -84,6 +85,48 @@ def _quota_reset_seconds(m: re.Match[str]) -> float:
     return value / 1000.0 if m.group(2).lower() == "ms" else value
 
 
+# The subscription CLIs name a wall-clock reset: claude-cli "You've hit your 5-hour limit · resets
+# 10:20am (UTC)", "resets Dec 3, 5pm (Europe/Moscow)". Live (27.11) Hermes did not read it, retried the
+# spent window three times on every turn and told the user only "provider failure".
+_RESETS_AT_CLOCK_RE = re.compile(
+    r"resets\s+(?:(?P<month>[a-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2}),?\s+)?(?:at\s+)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>am|pm)\s*\((?P<tz>[\w/+-]+)\)",
+    re.IGNORECASE,
+)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+@functools.lru_cache(maxsize=32)
+def _zone(name: str):
+    """The IANA zone for ``name`` in any letter case (error text is often lower-cased), or None."""
+    from zoneinfo import ZoneInfo, available_timezones
+    if name.upper() in ("UTC", "GMT"):
+        return UTC
+    folded = name.casefold()
+    match = next((z for z in sorted(available_timezones()) if z.casefold() == folded), None)
+    return ZoneInfo(match) if match else None
+
+
+def _resets_at_clock_seconds(m: re.Match[str], now: Optional[datetime] = None) -> Optional[float]:
+    """Seconds until the named wall-clock reset (its next occurrence), or None for an unknown zone."""
+    zone = _zone(m.group("tz"))
+    if zone is None:
+        return None
+    month = (m.group("month") or "").lower()
+    if month and month not in _MONTHS:
+        return None
+    hour = int(m.group("hour")) % 12 + (12 if m.group("ampm").lower() == "pm" else 0)
+    local_now = (now or datetime.now(UTC)).astimezone(zone)
+    when = local_now.replace(hour=hour, minute=int(m.group("minute") or 0), second=0, microsecond=0)
+    if month:
+        when = when.replace(month=_MONTHS.index(month) + 1, day=int(m.group("day")))
+        if when <= local_now:
+            when = when.replace(year=when.year + 1)
+    elif when <= local_now:
+        when += timedelta(days=1)
+    return (when - local_now).total_seconds()
+
+
 def _resets_in_seconds(m: re.Match[str]) -> Optional[float]:
     if not any(m.groups()):  # "resets in" with no unit-bearing number: not this grammar
         return None
@@ -98,6 +141,7 @@ RETRY_DELAY_PATTERNS = (
     (_RETRY_AFTER_SECONDS_RE, lambda m: float(m.group(1))),
     (_RESETS_IN_SECONDS_FIELD_RE, lambda m: float(m.group(1))),
     (_RESETS_IN_RE, _resets_in_seconds),
+    (_RESETS_AT_CLOCK_RE, _resets_at_clock_seconds),
 )
 
 
