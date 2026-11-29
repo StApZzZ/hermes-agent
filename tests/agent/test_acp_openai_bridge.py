@@ -268,3 +268,25 @@ def test_a_call_named_by_its_own_tag_runs_for_offered_tools_only():
     assert cleaned == ""
     # Without that tool on offer the same text is an answer, kept whole.
     assert extract_tool_calls_from_text(text, {"terminal"}) == ([], text.strip())
+
+
+def test_a_call_named_in_its_own_element_runs_with_typed_arguments():
+    """Live (29.11), four ``<invoke_name>terminal</invoke_name><parameter …></invoke_name>`` calls went to
+    Telegram as the final answer and the task stopped there."""
+    text = ('<invoke_name>terminal</invoke_name>\n<parameter name="command">ls -la</parameter>\n'
+            '<parameter name="timeout">60</parameter>\n</invoke_name>\n\nInvented: nothing found.')
+    calls, cleaned = extract_tool_calls_from_text(text, {"terminal"})
+    assert [(c.function.name, json.loads(c.function.arguments)) for c in calls] == [
+        ("terminal", {"command": "ls -la", "timeout": 60})]
+    assert cleaned == ""
+
+
+def test_any_wrapper_around_native_arguments_runs_after_an_offered_name():
+    text = ('Checking.\n<call tool="terminal">\n<parameter name="command">ls</parameter>\n</call>\n'
+            '<call tool="terminal"><parameter name="command">rm -rf x</parameter></call>')
+    calls, cleaned = extract_tool_calls_from_text(text, {"terminal", "read_file"})
+    assert [(c.function.name, json.loads(c.function.arguments)) for c in calls] == [("terminal", {"command": "ls"})]
+    assert cleaned == "Checking."
+    # No offered name before the arguments: an answer that quotes markup stays an answer.
+    quoted = 'Use <parameter name="command">ls</parameter> in the call.'
+    assert extract_tool_calls_from_text(quoted, {"read_file"}) == ([], quoted)

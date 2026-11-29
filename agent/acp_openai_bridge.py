@@ -36,6 +36,19 @@ INVOKE_GAP_RE = re.compile(r"\s*")
 # markup went to Telegram as the final answer and the task stopped there. Only the names of the tools
 # actually offered count, so ordinary XML in an answer is never taken for a call.
 NAMED_TAG_PARAM_RE = re.compile(r"<(\w+)>(.*?)</\1>", re.DOTALL)
+# A fourth shape seen live (29.11, claude-cli): the name in its own element, the arguments after it and
+# a closing tag for the whole call — ``<invoke_name>terminal</invoke_name><parameter name="command">…
+# </parameter></invoke_name>``. Neither the parser nor the early stop knew it: the CLI wrote on to its
+# 128k output cap (17 minutes) and four raw calls went to Telegram as the answer.
+INVOKE_NAME_BLOCK_RE = re.compile(
+    r'<(?:\w+:)?invoke_name>\s*([\w.-]+)\s*</(?:\w+:)?invoke_name>'
+    r'((?:\s*<(?:\w+:)?parameter name="[^"]+">.*?</(?:\w+:)?parameter>)*)\s*</(?:\w+:)?invoke(?:_name)?>',
+    re.DOTALL,
+)
+# Last resort for any other wrapper around native ``<parameter name=…>`` arguments: a run of them shortly
+# after an offered tool's name. Four such variants reached the user as the final answer in one week.
+PARAM_RUN_RE = re.compile(r'(?:\s*<(?:\w+:)?parameter name="[^"]+">.*?</(?:\w+:)?parameter>)+', re.DOTALL)
+_PARAM_RUN_NAME_WINDOW = 200
 # Free-text parameters stay strings even when they look like JSON (a written .json file's content).
 INVOKE_TEXT_PARAMS = frozenset({"content", "old_string", "new_string", "text", "body", "command", "patch", "code", "query"})
 
@@ -219,8 +232,31 @@ def _first_markup_run(text: str, block_re: re.Pattern[str], param_re: re.Pattern
 
 
 def _extract_invoke_calls(text: str) -> tuple[list[ChatCompletionMessageToolCall], str] | None:
-    """Native ``<invoke name=…><parameter name=…>`` markup → tool calls, or None when there is none."""
-    return _first_markup_run(text, INVOKE_BLOCK_RE, INVOKE_PARAM_RE)
+    """Native ``<invoke name=…>`` or ``<invoke_name>…`` markup → tool calls, or None when there is none."""
+    return (_first_markup_run(text, INVOKE_BLOCK_RE, INVOKE_PARAM_RE)
+            or _first_markup_run(text, INVOKE_NAME_BLOCK_RE, INVOKE_PARAM_RE))
+
+
+def _extract_param_run_call(text: str, tool_names: frozenset[str]) -> tuple[list[ChatCompletionMessageToolCall], str] | None:
+    """One call from the first ``<parameter name=…>`` run that an offered tool's name shortly precedes,
+    whatever wraps them; None when there is none. Calls after it are dropped, as in every other shape."""
+    if not tool_names:
+        return None
+    names = "|".join(re.escape(name) for name in sorted(tool_names, key=len, reverse=True))
+    name_re = re.compile(rf"(?<![\w.-])({names})(?![\w.-])")
+    for run in PARAM_RUN_RE.finditer(text):
+        window_start = max(0, run.start() - _PARAM_RUN_NAME_WINDOW)
+        found = list(name_re.finditer(text, window_start, run.start()))
+        if not found:
+            continue
+        name = found[-1]
+        args = {p.group(1): _typed_arg(p.group(1), p.group(2)) for p in INVOKE_PARAM_RE.finditer(run.group(0))}
+        call = build_openai_tool_call(call_id=f"invoke_{uuid.uuid4().hex[:16]}", name=name.group(1),
+                                      arguments=json.dumps(args, ensure_ascii=False))
+        tag_start = text.rfind("<", window_start, name.start())
+        prefix = text[:tag_start if tag_start >= 0 else name.start()]
+        return [call], re.sub(r"</?(?:\w+:)?function_calls>", "", prefix).strip()
+    return None
 
 
 def extract_tool_calls_from_text(
@@ -228,7 +264,8 @@ def extract_tool_calls_from_text(
 ) -> tuple[list[ChatCompletionMessageToolCall], str]:
     """Pull ``<tool_call>`` blocks out of an ACP response → ``(tool_calls, cleaned_text)`` with the consumed blocks
     removed so the assistant message doesn't show raw JSON. Bare-JSON fallback runs only when no XML block parsed;
-    native ``<invoke>`` markup, then ``<tool_name>`` tags for the offered ``tool_names``, only when neither did."""
+    native ``<invoke>`` markup, then ``<tool_name>`` tags for the offered ``tool_names``, then a ``<parameter>``
+    run after an offered name, only when neither did."""
     if not isinstance(text, str) or not text.strip():
         return [], ""
     extracted: list[ChatCompletionMessageToolCall] = []
@@ -242,9 +279,12 @@ def extract_tool_calls_from_text(
         if extracted:
             break
     if not extracted:
+        offered = frozenset(tool_names)
         invoked = _extract_invoke_calls(text)
-        if invoked is None and (named_re := named_tag_block_re(frozenset(tool_names))) is not None:
+        if invoked is None and (named_re := named_tag_block_re(offered)) is not None:
             invoked = _first_markup_run(text, named_re, NAMED_TAG_PARAM_RE)
+        if invoked is None:
+            invoked = _extract_param_run_call(text, offered)
         if invoked is not None:
             return _drop_premature_verdict(invoked[0]), invoked[1]
     extracted = _drop_premature_verdict(extracted)

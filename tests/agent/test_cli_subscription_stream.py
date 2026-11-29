@@ -64,3 +64,15 @@ def test_a_call_named_by_its_own_tag_is_a_batch_for_offered_tools():
     assert (call + "\nDone.")[:tool_batch_end(call + "\nDone.", names)] == call
     # Not an offered tool: ordinary markup in an answer, never a call.
     assert tool_batch_end("<code>print(1)</code>\nDone.", names) is None
+
+
+def test_a_call_named_in_its_own_element_is_a_batch():
+    """Live (29.11), claude-cli wrote ``<invoke_name>terminal</invoke_name><parameter …></invoke_name>``;
+    unrecognised, the CLI ran to its 128k output cap (17 minutes). The batch ends where the prose starts."""
+    call = ('<invoke_name>terminal</invoke_name>\n<parameter name="command">ls</parameter>\n'
+            '<parameter name="timeout">60</parameter>\n</invoke_name>')
+    second = call.replace(">ls<", ">pwd<")
+    assert tool_batch_end(call[:60]) is None  # arguments still being written
+    assert tool_batch_end(call + "\n\n" + second[:40]) is None  # the next call is being written
+    text = call + "\n\n" + second + "\n\nEvery tool returned nothing."
+    assert text[:tool_batch_end(text)] == call + "\n\n" + second

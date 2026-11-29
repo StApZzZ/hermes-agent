@@ -18,12 +18,12 @@ import subprocess
 import threading
 import time
 
-from agent.acp_openai_bridge import INVOKE_BLOCK_RE, TOOL_CALL_BLOCK_RE, named_tag_block_re
+from agent.acp_openai_bridge import INVOKE_BLOCK_RE, INVOKE_NAME_BLOCK_RE, TOOL_CALL_BLOCK_RE, named_tag_block_re
 
-_CALL_BLOCK = f"{TOOL_CALL_BLOCK_RE.pattern}|{INVOKE_BLOCK_RE.pattern}"
+_CALL_BLOCK = f"{TOOL_CALL_BLOCK_RE.pattern}|{INVOKE_BLOCK_RE.pattern}|{INVOKE_NAME_BLOCK_RE.pattern}"
 # Native markup closes its batch explicitly; whatever follows was written without the results.
 _BATCH_CLOSE_RE = re.compile(r"\s*</(?:\w+:)?function_calls>")
-_CALL_OPEN = r"<(?:\w+:)?(?:tool_call|invoke|function_calls)\b"
+_CALL_OPEN = r"<(?:\w+:)?(?:tool_call|invoke_name|invoke|function_calls)\b"
 _LONGEST_OPENER = len("</function_calls>")
 # Live (27.11), with no stop after its calls the model wrote their results itself as more calls
 # (``<invoke name="tool_result">…``) and went on with calls built on them; another answer repeated one
