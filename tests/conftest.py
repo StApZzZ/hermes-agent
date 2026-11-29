@@ -631,6 +631,28 @@ def _neutralize_macos_keychain_creds(request, monkeypatch):
     return
 
 
+_REAL_CLAUDE_CODE_CREDENTIALS = (
+    Path(os.environ.get("CLAUDE_CONFIG_DIR", "").strip() or Path.home() / ".claude").expanduser() / ".credentials.json"
+).resolve()
+
+
+@pytest.fixture(autouse=True)
+def _neutralize_real_claude_code_credentials_file(monkeypatch):
+    """The developer's own Claude Code login (``~/.claude/.credentials.json``) is the file twin of the
+    Keychain entry above: with it present, a test configuring ``provider: anthropic`` and no key borrowed
+    the real token and called api.anthropic.com. Only that real file reads as absent; a test pointing
+    ``Path.home`` or ``CLAUDE_CONFIG_DIR`` at its tmp dir still reads its own staged file."""
+    try:
+        _mod = importlib.import_module("agent.anthropic_credentials")
+    except Exception:
+        return
+    load = _mod._load_json_if_exists
+
+    def guarded(path, what):
+        return None if Path(path).resolve() == _REAL_CLAUDE_CODE_CREDENTIALS else load(path, what)
+    monkeypatch.setattr(_mod, "_load_json_if_exists", guarded)
+
+
 # ── Kanban write guard (#69283) ─────────────────────────────────────────────
 # When hermetic isolation is bypassed (stale checkout, wrong rootdir, direct
 # invocation), kanban writes silently pollute the real ~/.hermes. This autouse
