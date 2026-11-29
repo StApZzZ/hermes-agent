@@ -989,6 +989,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             persist_override = clean_text
             ctx.message = api_text
         self._prepend_pending_note("_pending_model_notes")
+        self._prepend_pending_note("_pending_new_session_notes")
         # Auto-continue: history ending with a tool result means the previous turn was cut off
         # (restart, crash, SIGTERM). Session-level resume_pending (drain-timeout shutdown) uses
         # stronger reason-aware wording that subsumes this case. Both gate on the age of

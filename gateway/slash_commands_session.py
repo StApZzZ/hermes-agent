@@ -315,6 +315,15 @@ class GatewaySessionCommandsMixin:
         _title_arg = event.get_command_args().strip()
         if _title_arg and self._session_db and new_entry:
             header = await self._reset_titled_header(header, new_entry.session_id, _title_arg)
+        if _title_arg:
+            # Live (27.11), "/new создай заметку, напоминалку и план" became only the title: the agent
+            # saw the forwarded messages that followed, never the request, and did none of it.
+            if getattr(self, "_pending_new_session_notes", None) is None:
+                self._pending_new_session_notes = {}
+            self._pending_new_session_notes[session_key] = (
+                f"[Note: the user opened this session with \"/new {_title_arg}\". That text is the session "
+                "title; when it reads as a request, it is the user's task for this session, so carry it out "
+                "together with the message below.]")
         # Telegram DM topic lane: rebind (chat_id, thread_id) → session_id so the next message uses
         # the fresh session instead of switching back to the old one.
         if await asyncio.to_thread(self._is_telegram_topic_lane, source) and new_entry is not None:
