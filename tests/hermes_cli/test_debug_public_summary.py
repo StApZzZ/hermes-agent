@@ -136,8 +136,11 @@ async def test_gateway_debug_uploads_only_the_summary(pii_home):
 def test_nous_share_still_carries_redacted_log_tails(pii_home):
     from hermes_cli.debug import run_debug_share
 
-    with patch("hermes_cli.diagnostics_upload.share_to_nous",
-               return_value={"id": "x", "viewUrl": "https://v"}) as share, \
+    # The fork keeps this upload off until the user arms telemetry.nous_diagnostics (the gate is
+    # owned by test_nous_diagnostics_opt_in.py); what is sent once armed is under test here.
+    with patch("hermes_cli.diagnostics_upload.nous_diagnostics_enabled", return_value=True), \
+            patch("hermes_cli.diagnostics_upload.share_to_nous",
+                  return_value={"id": "x", "viewUrl": "https://v"}) as share, \
             patch("hermes_cli.debug.upload_to_pastebin") as paste, \
             patch("hermes_cli.debug._sweep_expired_pastes", return_value=(0, 0)):
         run_debug_share(SimpleNamespace(lines=200, expire=1, local=False, nous=True,
