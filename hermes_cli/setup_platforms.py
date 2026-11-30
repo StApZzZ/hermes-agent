@@ -175,13 +175,13 @@ def _setup_telegram():
           "   For Telegram DMs, this is your user ID (same as above).")
     first_user_id = allowed_users.split(",")[0].strip() if allowed_users else ""
     if not first_user_id:
-        print_info("   You can also set this later by typing /set-home in your Telegram chat.")
+        print_info("   You can also set this later by typing /sethome in your Telegram chat.")
         save_prompted("TELEGRAM_HOME_CHANNEL", "Home channel ID (leave empty to set later)")
     elif prompt_yes_no(f"Use your user ID ({first_user_id}) as the home channel?", True):
         save_env_value("TELEGRAM_HOME_CHANNEL", first_user_id)
         print_success(f"Telegram home channel set to {first_user_id}")
     else:
-        save_prompted("TELEGRAM_HOME_CHANNEL", "Home channel ID (or leave empty to set later with /set-home in Telegram)")
+        save_prompted("TELEGRAM_HOME_CHANNEL", "Home channel ID (or leave empty to set later with /sethome in Telegram)")
 
 
 # _setup_slack and _write_slack_manifest_and_instruct moved to the slack plugin:
@@ -225,7 +225,6 @@ def _setup_webhooks():
 _HOME_CHANNEL_CHECKS = (
     ("Telegram", "TELEGRAM_BOT_TOKEN", ("TELEGRAM_HOME_CHANNEL",)), ("Discord", "DISCORD_BOT_TOKEN", ("DISCORD_HOME_CHANNEL",)),
     ("Slack", "SLACK_BOT_TOKEN", ("SLACK_HOME_CHANNEL",)), ("BlueBubbles", "BLUEBUBBLES_SERVER_URL", ("BLUEBUBBLES_HOME_CHANNEL",)),
-    ("QQBot", "QQ_APP_ID", ("QQBOT_HOME_CHANNEL", "QQ_HOME_CHANNEL")),
 )
 
 
@@ -247,7 +246,7 @@ def _warn_missing_home_channels() -> None:
     print_warning(f"No home channel set for: {', '.join(missing_home)}")
     _info("   Without a home channel, cron jobs and cross-platform",
           "   messages can't be delivered to those platforms.",
-          "   Set one later with /set-home in your chat, or:",
+          "   Set one later with /sethome in your chat, or:",
           *(f"     hermes config set {plat.upper()}_HOME_CHANNEL <channel_id>" for plat in missing_home))
 
 
@@ -293,7 +292,7 @@ def setup_gateway(config: dict):
     print_header("Messaging Platforms")
     _info("Connect to messaging platforms to chat with Hermes from anywhere.",
           "Toggle with Space, confirm with Enter.", None)
-    platforms = _all_platforms()
+    platforms = _all_platforms(catalog=True)
 
     # Build checklist, pre-selecting already-configured platforms.
     statuses = [_platform_status(plat) for plat in platforms]
@@ -313,6 +312,7 @@ def setup_gateway(config: dict):
         print_info(_RULE)
         print_success("Messaging platforms configured!")
         _warn_missing_home_channels()
+        offer_voice_transcription(config)
 
     # Offer optional persistence even with no messaging platforms: cron can run alone.
     from hermes_cli.gateway import _is_service_running, supports_systemd_services
@@ -325,3 +325,36 @@ def setup_gateway(config: dict):
         # Existing services can start; a new service requires explicit consent.
         ensure_gateway_service(context="setup", interactive=True, config=config)
     print_info(_RULE)
+
+
+def offer_voice_transcription(config: dict) -> None:
+    """Offer speech-to-text once a messaging platform is connected.
+
+    Connecting Telegram is where voice starts to matter: every messaging adapter accepts voice
+    messages, and with no STT backend each one reaches the agent as an untranscribed placeholder —
+    the bot answers without having heard it, and nothing in the chat says why. The first run skips
+    the Tools step, so the messaging step is the one place this is reliably asked.
+    """
+    from hermes_cli.setup import print_info, prompt_choice, save_config
+    from hermes_cli.tools_config import _configure_toolset, _get_enabled_platforms
+    from tools.transcription_tools import active_stt_provider
+
+    platforms = [p for p in _get_enabled_platforms() if p != "cli"]
+    if not platforms or active_stt_provider() != "none":
+        return
+    print()
+    choice = prompt_choice(
+        f"Transcribe voice messages? ({', '.join(platforms)} can receive them)",
+        ["Set up speech-to-text now (recommended)",
+         "Skip — voice messages arrive untranscribed; set up later with 'hermes setup tools'"], 0)
+    if choice != 0:
+        print_info("  Transcribe voice later:    hermes setup tools")
+        return
+    _configure_toolset("stt", config)
+    save_config(config)
+    if active_stt_provider() == "local":
+        # Local Whisper is picked but still has no model or language, and the sizes differ by
+        # gigabytes of RAM. `hermes setup stt` is the one place that chooses against this machine
+        # and prefetches the model; finish there rather than printing its name and stopping.
+        from hermes_cli.setup_stt import setup_stt
+        setup_stt(config)

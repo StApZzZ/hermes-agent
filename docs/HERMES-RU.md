@@ -589,6 +589,8 @@ hermes sync status                     # когда был последний с
 | Повтор неудачного веб-поиска у сторонних сервисов | Выключен (`web.keyless_rescue: false`) | Включён |
 | Бот Telegram | Свой токен от BotFather | Предлагает сервис Nous, который видит токен бота |
 | Проверка обновлений | Смотрит на наш форк | Смотрит на Nous |
+| Отправка диагностики (логов) в Nous | Закрыта (`telemetry.nous_diagnostics: false`) | Доступна по кнопке и `hermes debug share --nous` |
+| Плагины «по умолчанию» из каталога Nous | Не ставятся сами (`plugins.install_defaults: false`) | Ставятся и включаются в каждом профиле при обновлении |
 
 Проверить свои настройки:
 
@@ -596,6 +598,7 @@ hermes sync status                     # когда был последний с
 hermes config get telemetry.shared_metrics.send
 hermes config get nous.guest
 hermes config get web.keyless_rescue
+hermes config get plugins.install_defaults
 ```
 
 Если Hermes ставили до этих изменений, в `config.yaml` могли остаться старые значения — выставьте их

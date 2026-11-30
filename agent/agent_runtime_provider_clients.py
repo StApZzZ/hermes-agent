@@ -27,7 +27,7 @@ def provider_supplied_client(agent, client_kwargs: dict) -> Any | None:
             raise RuntimeError(f"External-process provider {profile.name!r} did not supply a client")
         return client
     except Exception:
-        if profile.auth_type == "external_process":
+        if profile.auth_type == "external_process" or getattr(profile, "strict_client", False):
             raise
         logger.warning(
             "Provider profile %r failed to create a client; falling back to the standard client path",
@@ -47,6 +47,8 @@ def _profile_for_base_url(base_url: str) -> Any | None:
         return None
     target = base_url.rstrip("/").lower()
     for candidate in candidates or []:
+        if getattr(candidate, "hidden", False):
+            continue
         own = str(getattr(candidate, "base_url", "") or "").rstrip("/").lower()
         if own and (target == own or target.startswith(own + "/")):
             return candidate

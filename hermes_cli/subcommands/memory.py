@@ -21,7 +21,6 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
             "  hermes memory add shared \"<fact>\"       a fact all your agents know\n"
             "  hermes memory copy work personal --match Alex\n"
             "  hermes memory move work:user shared --entries 1,3-5\n\n"
-            "Bundled providers: retaindb, byterover.\n"
             "Catalog providers (e.g. honcho, hindsight, supermemory,\n"
             "mem0, openviking, holographic): hermes plugins install <name>.\n\n"
             "Only one external provider can be active at a time.\n"
