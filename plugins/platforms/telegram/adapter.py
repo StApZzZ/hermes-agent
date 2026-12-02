@@ -149,7 +149,6 @@ from gateway.platforms.base import (
     SUPPORTED_DOCUMENT_TYPES, SUPPORTED_IMAGE_DOCUMENT_TYPES, _TEXT_INJECT_EXTENSIONS, utf16_len, env_proxy_for_redaction,
 )
 
-_BOT_COMMAND_DESCRIPTION_LIMIT = 256  # Telegram's ``BotCommand`` description cap
 
 
 def _unauthorized() -> str:  # one sentence for every refused tap, resolved per tap (never bound at import)
@@ -181,6 +180,7 @@ from plugins.platforms.telegram.telegram_audio_meta import (
 from plugins.platforms.telegram.telegram_dm_topic_send import dead_topic_may_reroute, dead_topic_retry_kwargs, private_chat, topic_gone
 from plugins.platforms.telegram.telegram_entities import (
     addressing_sources, addressing_text, expand_link_entities, expand_quote_link_entities, rich_message_filter, rich_message_text)
+from plugins.platforms.telegram.telegram_command_menu import TelegramCommandMenuMixin
 from plugins.platforms.telegram.telegram_held_inbound import TelegramHeldInboundMixin
 from plugins.platforms.telegram.telegram_ingress import TelegramContactMixin
 from plugins.platforms.telegram.telegram_replacement import TelegramReplacementMixin
@@ -395,7 +395,7 @@ class _PollingStallError(RuntimeError):
     """
 
 
-class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramReplacementMixin, TelegramTopicRoutingMixin, TelegramPendingProbeMixin, TelegramMediaFloodMixin, TelegramSendPathRecoveryMixin, TelegramVaultCodeMixin, TelegramFloodCooldownMixin, BasePlatformAdapter):
+class TelegramAdapter(TelegramCommandMenuMixin, TelegramContactMixin, TelegramHeldInboundMixin, TelegramReplacementMixin, TelegramTopicRoutingMixin, TelegramPendingProbeMixin, TelegramMediaFloodMixin, TelegramSendPathRecoveryMixin, TelegramVaultCodeMixin, TelegramFloodCooldownMixin, BasePlatformAdapter):
     """Telegram bot adapter: users/groups, MarkdownV2 replies, forum topics, media."""
 
     # Bound for the per-(chat_id, status_key) status-message cache; FIFO half-trim on overflow.
@@ -579,7 +579,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         # DM topics whose thread-less opener may still arrive (#136567); see TelegramTopicRoutingMixin.
         self._pending_created_topics: dict[tuple[str, str], tuple[str, float, float]] = {}
         self._forum_command_registered: set[int] = set()  # forum chats with commands registered
-        self._command_menu_fingerprint: str = ""  # language + menu payload last pushed via set_my_commands
+        self._command_menu_refresh_task: Optional[asyncio.Task] = None  # re-pushes the menu on skill changes
         self._forum_lock = asyncio.Lock()
         # Status indicator: bot short description "Online"/"Offline" on connect/clean disconnect. Off by
         # default because it mutates the GLOBAL profile; opt in via extra.status_indicator.
@@ -2483,49 +2483,6 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return
         self._post_connect_task = asyncio.ensure_future(self._run_post_connect_housekeeping())
 
-    async def _register_command_menu(self) -> None:
-        """Register the command menu (from COMMAND_REGISTRY) in every scope — Telegram picks the
-        narrowest matching one per chat type; forum topics are handled lazily by _ensure_forum_commands."""
-        from telegram import BotCommandScopeAllPrivateChats, BotCommandScopeAllGroupChats, BotCommandScopeDefault
-        from hermes_cli.commands_platforms import telegram_menu_commands, telegram_menu_max_commands
-        if not self._bot:
-            return
-        # Telegram allows 100 commands but has an undocumented ~4KB payload limit; default cap 60.
-        max_commands = telegram_menu_max_commands()
-        # Skill discovery resolves every skill path on disk; a slow filesystem after a reconnect must
-        # not hold the gateway loop past the liveness watchdog (#110707). Only the Bot API call stays here.
-        menu_commands, hidden_count = await asyncio.to_thread(telegram_menu_commands, max_commands=max_commands)
-        bot_commands = self._bot_commands(menu_commands)
-        # Descriptions are localized, so the fingerprint carries the language: a display.language change
-        # invalidates the lazily registered forum scopes (and any future "skip if unchanged" check).
-        fingerprint = self._menu_fingerprint(menu_commands)
-        if fingerprint != getattr(self, "_command_menu_fingerprint", ""):
-            self._forum_command_registered.clear()
-            self._command_menu_fingerprint = fingerprint
-        for scope_cls in (BotCommandScopeDefault, BotCommandScopeAllPrivateChats, BotCommandScopeAllGroupChats):
-            scope_name = getattr(scope_cls, "__name__", str(scope_cls))
-            try:
-                await self._bot.set_my_commands(bot_commands, scope=scope_cls())
-                logger.info("[%s] set_my_commands OK for scope %s (%d cmds)", self.name, scope_name, len(bot_commands))
-            except Exception as scope_err:
-                logger.warning("[%s] set_my_commands FAILED for scope %s: %s", self.name, scope_name, scope_err)
-        if hidden_count:
-            logger.info(
-                "[%s] Telegram menu: %d commands registered, %d hidden (over %d limit). Use /help <page> for the full list.",
-                self.name, len(menu_commands), hidden_count, max_commands)
-
-    @staticmethod
-    def _bot_commands(menu_commands) -> list:
-        """``BotCommand`` rows; Telegram caps a description at 256 chars (longer locales get cut)."""
-        from telegram import BotCommand
-        return [BotCommand(name, str(desc or "")[:_BOT_COMMAND_DESCRIPTION_LIMIT]) for name, desc in menu_commands]
-
-    @staticmethod
-    def _menu_fingerprint(menu_commands) -> str:
-        import hashlib
-        payload = repr([get_language(), [tuple(row) for row in menu_commands]])
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
     async def _run_post_connect_housekeeping(self) -> None:
         """Command menu, status indicator and DM topics off the connect path; every step is non-fatal.
 
@@ -2538,6 +2495,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             except Exception as e:
                 logger.warning(
                     "[%s] Could not register Telegram command menu: %s", self.name, _redact_telegram_error_text(e), exc_info=True)
+            self._restart_task_attr("_command_menu_refresh_task", self._command_menu_refresh_loop())
             with contextlib.suppress(Exception):
                 await self._set_status_indicator(online=True)
             try:
@@ -3150,6 +3108,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         # Cancel the heartbeat (and webhook-mode identity loop) before tearing down the app.
         await self._cancel_task_attr("_polling_heartbeat_task", "heartbeat cancel")
         await self._cancel_task_attr("_bot_identity_refresh_task", "identity-refresh cancel")
+        await self._cancel_task_attr("_command_menu_refresh_task", "command-menu refresh cancel")
         # Mark the bot "Offline" while its HTTP client is still alive. Opt-in, non-fatal.
         with contextlib.suppress(Exception):
             await self._await_disconnect_step(self._set_status_indicator(online=False), _DISCONNECT_STEP_TIMEOUT, "status-indicator update")

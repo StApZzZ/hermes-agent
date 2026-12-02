@@ -99,8 +99,8 @@ def telegram_bot_commands(*, include_plugins: bool = True) -> list[tuple[str, st
     return [(tg, _normalize_telegram_desc(desc)) for name, desc in pairs if (tg := _sanitize_telegram_name(name))]
 
 
-# Telegram allows 100 BotCommands; the 60-slot default keeps every built-in plus common skill
-# commands under the ~4KB payload limit (platforms.telegram.extra.command_menu.max_commands).
+# Telegram allows 100 BotCommands; the 60-slot default keeps the priority built-ins plus the most-used
+# skill commands under the ~4KB payload limit (platforms.telegram.extra.command_menu.max_commands).
 _DEFAULT_TELEGRAM_MENU_MAX_COMMANDS = 60
 _TELEGRAM_BOT_API_MAX_COMMANDS = 100
 # priority_mode -> rank tables consulted in order ("configured" = user list,
@@ -159,25 +159,48 @@ def _sanitized_rank(raw_names: Sequence[str]) -> dict[str, int]:
     return rank
 
 
+def _skill_usage_rank() -> dict[str, tuple[int, int]]:
+    """Telegram-sanitized skill name -> ``(-pinned, -activity)``: the same pin and use counters the
+    Skills page shows, so the skills the user actually reaches for win the menu's scarce slots."""
+    from tools.skill_usage import activity_count, load_usage
+    rank: dict[str, tuple[int, int]] = {}
+    for skill_name, record in load_usage().items():  # {} when the sidecar is missing or corrupt
+        if name := _sanitize_telegram_name(skill_name):
+            rank[name] = (-int(bool(record.get("pinned"))), -activity_count(record))
+    return rank
+
+
 def _prioritize_telegram_menu_candidates(
     candidates: list[tuple[str, str, str, str]]) -> list[tuple[str, str, str, str]]:
     """Order ``(final_name, description, source, raw_name)`` candidates; the default priority
     applies to core only, "replace" mode ignores it. ``raw_name`` is the pre-clamp name so a
-    configured long command stays addressable."""
+    configured long command stays addressable.
+
+    Outside "replace" mode, unranked plugin and skill commands go before the unranked built-ins
+    (pinned and most-used skills first): the built-ins outside the priority list still dispatch
+    when typed and are listed by /commands, while a skill missing from the menu is undiscoverable,
+    so a 60-slot menu full of built-ins hid every skill the Webapp's palette shows."""
     menu_cfg = _telegram_command_menu_config()
     configured_rank = _sanitized_rank(menu_cfg["priority"])
     default_rank = _sanitized_rank(_TELEGRAM_MENU_PRIORITY)
     tiers = _TELEGRAM_PRIORITY_TIERS[menu_cfg["priority_mode"]]
+    dynamic_first = "default" in tiers
+    usage_rank = _skill_usage_rank() if dynamic_first else {}
 
-    def _rank(stable_index: int, candidate: tuple[str, str, str, str]) -> tuple[int, int, int]:
+    def _rank(stable_index: int, candidate: tuple[str, str, str, str]) -> tuple[int, tuple[int, ...], int]:
         final_name, _desc, source, raw_name = candidate
         indexes = {
             "configured": configured_rank.get(raw_name, configured_rank.get(final_name)),
             "default": default_rank.get(final_name) if source == "core" else None}
         for tier, table in enumerate(tiers):
             if indexes[table] is not None:
-                return (tier, indexes[table], stable_index)
-        return (len(tiers), 0, stable_index)
+                return (tier, (indexes[table],), stable_index)
+        if not dynamic_first:
+            return (len(tiers), (0,), stable_index)
+        if source == "core":
+            return (len(tiers) + 1, (0,), stable_index)
+        # Plugin commands are few and never trimmed by the collector: keep them ahead of skills.
+        return (len(tiers), (0, 0) if source == "plugin" else usage_rank.get(raw_name, (0, 0)), stable_index)
 
     return [c for _i, c in sorted(enumerate(candidates), key=lambda item: _rank(*item))]
 
@@ -305,11 +328,11 @@ def _collect_gateway_skill_entries(
 
 
 def telegram_menu_commands(max_commands: int = 100) -> tuple[list[tuple[str, str]], int]:
-    """``(menu_commands, hidden_count)`` for Telegram, capped to the Bot API limit. Tier order:
-    core CommandDefs, plugin slash commands, skill commands (alphabetical; hub and
-    telegram-disabled skills excluded). Tiers keep relative order unless named in
-    ``platforms.telegram.extra.command_menu.priority`` — applied *before* the cap, so a
-    prioritized dynamic command can displace an unprioritized core command."""
+    """``(menu_commands, hidden_count)`` for Telegram, capped to the Bot API limit. Order: configured
+    ``platforms.telegram.extra.command_menu.priority``, the priority built-ins, plugin slash
+    commands, skill commands (pinned and most-used first; hub and telegram-disabled skills
+    excluded), then the remaining built-ins — applied *before* the cap
+    (``_prioritize_telegram_menu_candidates``)."""
     core_commands = list(telegram_bot_commands(include_plugins=False))
     entries, hidden_count = _collect_gateway_skill_entries(
         platform="telegram", max_slots=None, reserved_names={n for n, _ in core_commands},

@@ -857,7 +857,8 @@ class TestTelegramMenuCommands:
         ):
             menu, hidden = telegram_menu_commands(max_commands=2)
 
-        assert menu == fake_core + [("aaa_skill", "Alphabetically first skill")]
+        # Skills sit ahead of unranked built-ins; the "platforms" skill keeps its alphabetical place.
+        assert menu == [("aaa_skill", "Alphabetically first skill"), ("platforms", "Dynamic platforms skill")]
         assert hidden == 1
 
     def test_long_configured_skill_priority_survives_telegram_clamping(

@@ -204,7 +204,7 @@ For a suspected late replay, compare both occurrences' bot/profile, chat/topic,
 
 ### Command menu priority and cap (Optional)
 
-Hermes registers its command menu automatically when the Telegram gateway starts. The menu is built from the central slash-command registry plus eligible plugin/skill commands, then capped so Telegram accepts the payload reliably. The default cap is 60 commands — enough to keep all built-in commands plus common skill commands visible.
+Hermes registers its command menu automatically when the Telegram gateway starts, and re-checks it every five minutes: a skill enabled, disabled or installed elsewhere (the dashboard, the Webapp, `hermes skills`, a skill the agent wrote) or a newly loaded plugin command reaches the menu without a gateway restart, and Telegram is only called when the menu actually changed. The menu is built from the central slash-command registry plus eligible plugin/skill commands, then capped so Telegram accepts the payload reliably. Without a `priority` list the order is: Hermes' everyday built-ins (`/help`, `/new`, `/stop`, `/resume`, `/model`, …), plugin commands, skill commands (pinned skills first, then the most-used), then the remaining built-ins. Every command stays dispatchable when typed, whether or not it fits the menu. The default cap is 60 commands; raise `max_commands` to 100 to list more skills.
 
 If you have skill, plugin, or built-in commands that should stay visible in Telegram's `/` picker, prioritize them in `~/.hermes/config.yaml`:
 
@@ -226,7 +226,7 @@ platforms:
 - `append`: keep Hermes defaults first, then your commands
 - `replace`: use only your list for priority ordering
 
-Priority is applied to the **combined** candidate list (core commands, plugin commands, and skill commands) before the cap is enforced — so a prioritized skill command is guaranteed a menu slot even when core commands alone would fill the menu. Previously skills were always trimmed first and alphabetically, so late-alphabet skills could never appear regardless of `priority`.
+With `replace`, unlisted commands keep registry order (built-ins first) instead of the skills-before-remaining-built-ins order above. Priority is applied to the **combined** candidate list (core commands, plugin commands, and skill commands) before the cap is enforced — so a prioritized skill command is guaranteed a menu slot even when core commands alone would fill the menu. Previously skills were always trimmed first and alphabetically, so late-alphabet skills could never appear regardless of `priority`.
 
 Telegram allows up to 100 BotCommands, but large command payloads can fail. Hermes defaults to 60 for reliability and clamps configured values to `1..100`; use `/help <page>` (e.g. `/help 2`) for the full command list.
 
