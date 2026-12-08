@@ -1,0 +1,7 @@
+[project]
+name = "hermes-tg-account"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "telethon>=1.40,<2",
+]

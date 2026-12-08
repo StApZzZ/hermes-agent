@@ -1,0 +1,27 @@
+name: tg_account
+version: 0.1.0
+description: "Hermes acts in Telegram through a dedicated user account (MTProto via Telethon): search public chats, read them, and send, join or leave with the user's approval of every action and a daily budget. /addtgskill teaches the account new skills; `hermes tg-account login` signs it in."
+author: "Alexander Gomanov"
+platforms:
+  - linux
+  - macos
+# Written by `hermes tg-account login`, which also signs the account in; not prompted at enable time.
+optional_env:
+  - name: TG_ACCOUNT_API_ID
+    description: "api_id of the dedicated account (my.telegram.org → API development tools)"
+    password: false
+  - name: TG_ACCOUNT_API_HASH
+    description: "api_hash of the dedicated account"
+    password: true
+provides_tools:
+  - tg_account_status
+  - tg_search_chats
+  - tg_chat_info
+  - tg_read
+  - tg_dialogs
+  - tg_outreach_log
+  - tg_send
+  - tg_join
+  - tg_leave
+provides_hooks:
+  - pre_tool_call
