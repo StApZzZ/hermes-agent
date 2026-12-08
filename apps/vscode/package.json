@@ -1,0 +1,204 @@
+{
+  "name": "hermes-client",
+  "displayName": "Hermes Client",
+  "description": "A PC client for a Hermes agent on a server: startup killswitch, a local mirror of the server's setup, integration checks, chat and tutor mode.",
+  "version": "0.1.0",
+  "publisher": "stapzzz",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/StApZzZ/hermes-agent.git",
+    "directory": "apps/vscode"
+  },
+  "engines": {
+    "vscode": "^1.134.0",
+    "npm": "npm is refused here: run pnpm install --frozen-lockfile at the repository root"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "Every setting is machine-scoped, so a workspace cannot change which commands the client runs."
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "commands": [
+      { "command": "hermesClient.showStatus", "title": "Show Status (Killswitch, Mirror, Integrations)", "category": "Hermes" },
+      { "command": "hermesClient.runKillswitch", "title": "Run Killswitch Checks", "category": "Hermes" },
+      { "command": "hermesClient.refreshMirror", "title": "Refresh Server Mirror", "category": "Hermes" },
+      { "command": "hermesClient.checkIntegrations", "title": "Check Integrations (PC and Server)", "category": "Hermes" },
+      { "command": "hermesClient.openMirror", "title": "Open Server Mirror Folder", "category": "Hermes" },
+      { "command": "hermesClient.openChat", "title": "Open Chat", "category": "Hermes" },
+      { "command": "hermesClient.startTutor", "title": "Start Tutor Session", "category": "Hermes" },
+      { "command": "hermesClient.startPractice", "title": "Start Practice Session", "category": "Hermes" },
+      { "command": "hermesClient.startFromWork", "title": "Learn From Recent Work", "category": "Hermes" },
+      { "command": "hermesClient.showTutorRecord", "title": "Show Tutor Record", "category": "Hermes" }
+    ],
+    "configuration": {
+      "title": "Hermes Client",
+      "properties": {
+        "hermesClient.remote": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "markdownDescription": "The server Hermes runs on. `host` is an SSH destination, normally an alias from your `~/.ssh/config`; access must work without a password prompt.",
+          "properties": {
+            "host": { "type": "string", "description": "SSH alias or user@host, e.g. hermes-dev." },
+            "hermesCommand": { "type": "string", "default": "hermes", "description": "The Hermes executable on the server." },
+            "profile": { "type": "string", "description": "A named Hermes profile on the server (empty: the default profile)." },
+            "sshPath": { "type": "string", "default": "ssh", "description": "The ssh executable on this PC." },
+            "sshArgs": { "type": "array", "items": { "type": "string" }, "description": "Extra ssh arguments placed before the destination." }
+          },
+          "additionalProperties": false
+        },
+        "hermesClient.local": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "description": "Hermes on this PC, if there is one: its setup is compared with the server's.",
+          "properties": {
+            "hermesCommand": { "type": "string", "default": "hermes", "description": "The Hermes executable on this PC." }
+          },
+          "additionalProperties": false
+        },
+        "hermesClient.killswitch": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "markdownDescription": "The startup gate. It probes APIs and CLIs and shows the result as a table; a failed check of severity `block` keeps chat and sync off.",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true, "description": "Switch the killswitch off entirely." },
+            "runOnStartup": { "type": "boolean", "default": true, "description": "Run the checks when VS Code starts." },
+            "onBlock": {
+              "type": "string",
+              "enum": ["disable", "ask", "warnOnly"],
+              "default": "disable",
+              "enumDescriptions": [
+                "Chat and sync stay off until a run passes.",
+                "Offer to continue for this session.",
+                "Never block: every failure is only a warning."
+              ]
+            },
+            "useDefaultChecks": { "type": "boolean", "default": true, "description": "Start from the built-in checks. Off: only the checks listed in `checks` run." },
+            "disabledChecks": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Ids of checks to switch off, e.g. api-openai, remote-gemini."
+            },
+            "checks": {
+              "type": "array",
+              "description": "Your own checks. An entry whose id matches a built-in check replaces it.",
+              "items": {
+                "type": "object",
+                "required": ["id", "kind", "target"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string", "description": "Row label." },
+                  "kind": {
+                    "type": "string",
+                    "enum": ["http", "tcp", "cli", "remote-cli"],
+                    "enumDescriptions": [
+                      "An HTTP(S) endpoint answers (any status, or one of expectStatus).",
+                      "A TCP port accepts a connection; target is host:port.",
+                      "A CLI on this PC runs and exits 0.",
+                      "A CLI on the server runs and exits 0."
+                    ]
+                  },
+                  "target": { "type": "string", "description": "URL, host:port, or the executable name." },
+                  "args": { "type": "array", "items": { "type": "string" }, "description": "CLI arguments (default: --version)." },
+                  "expectStatus": { "type": "array", "items": { "type": "integer" }, "description": "http: the statuses that count as available." },
+                  "severity": {
+                    "type": "string",
+                    "enum": ["block", "warn", "info"],
+                    "default": "warn",
+                    "enumDescriptions": ["A failure stops the client.", "A failure is a warning.", "A failure is only a note in the table."]
+                  },
+                  "group": { "type": "string" },
+                  "hint": { "type": "string", "description": "Shown when the check fails: what to do about it." },
+                  "timeoutMs": { "type": "integer", "minimum": 1 },
+                  "enabled": { "type": "boolean", "default": true }
+                },
+                "additionalProperties": false
+              }
+            },
+            "table": {
+              "type": "object",
+              "description": "How the result table looks and when it opens.",
+              "properties": {
+                "show": {
+                  "type": "string",
+                  "enum": ["onProblem", "always", "never"],
+                  "default": "onProblem",
+                  "enumDescriptions": ["Open after startup only when something failed.", "Open after every startup.", "Never open by itself (the status bar still shows the verdict)."]
+                },
+                "rows": {
+                  "type": "string",
+                  "enum": ["all", "problems"],
+                  "default": "all",
+                  "enumDescriptions": ["Every check.", "Only the checks that failed."]
+                },
+                "columns": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "default": ["status", "check", "kind", "target", "severity", "detail"],
+                  "items": { "type": "string", "enum": ["status", "check", "group", "kind", "target", "severity", "latency", "detail", "hint"] }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "hermesClient.mirror": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "markdownDescription": "The local copy of the server's setup: config.yaml, SOUL.md, memory, skills and spaces, plus the inventory of what is installed. Secrets (`.env`, `auth.json`), sessions and logs are never copied.",
+          "properties": {
+            "onStartup": { "type": "boolean", "default": true, "description": "Refresh the mirror and check integrations when VS Code starts." },
+            "directory": { "type": "string", "description": "Where to keep the mirror (empty: the extension's own storage folder)." },
+            "profiles": { "type": "array", "items": { "type": "string" }, "description": "Named server profiles to mirror besides the default one." }
+          },
+          "additionalProperties": false
+        },
+        "hermesClient.chat": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "properties": {
+            "workingDirectory": { "type": "string", "default": "~", "description": "The folder on the server a chat session works in (absolute path, or ~ for the home folder)." }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/build.mjs && node scripts/package-vsix.mjs",
+    "lint": "eslint src/ scripts/",
+    "lint:fix": "eslint src/ scripts/ --fix",
+    "fix": "pnpm run lint:fix",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run lint"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.134.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}
