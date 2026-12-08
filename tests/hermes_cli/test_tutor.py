@@ -185,6 +185,18 @@ def test_the_cli_carries_a_lesson_from_start_to_a_resumable_status(capsys, monke
     assert session["id"] == sid and session["phase"] == "teach" and session["position"]["current"] == "slope"
 
 
+def test_status_tells_the_agent_to_open_a_session_until_one_exists(capsys, monkeypatch):
+    _, out, _ = run(capsys, monkeypatch, "status", "--json")
+    assert "hermes tutor start" in json.loads(out)["next_step"]
+    sid = store.start_session("teach", "goal")["id"]
+    _, out, _ = run(capsys, monkeypatch, "status", "--json")
+    step = json.loads(out)["next_step"]
+    assert sid in step and "No session is open" not in step
+    store.close_session(sid)
+    _, out, _ = run(capsys, monkeypatch, "status", "--json")
+    assert "No session is open" in json.loads(out)["next_step"]
+
+
 def test_the_cli_refuses_a_bad_plan_with_every_defect_and_keeps_the_old_one(capsys, monkeypatch):
     sid = store.start_session("teach", "goal")["id"]
     assert run(capsys, monkeypatch, "plan", "set", sid, stdin=PLAN)[0] == 0

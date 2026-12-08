@@ -63,7 +63,7 @@ every turn of yours is a tutoring turn: one question, or one step of teaching an
    you are picking up.
 3. Otherwise open one: `hermes tutor start "<the goal in the learner's words>"` prints the session id.
 
-Only then ask the first question. A lesson with no session in the record is lost when this
+The status answer carries a `next_step` line: do what it says. Only then ask the first question. A lesson with no session in the record is lost when this
 conversation ends: the next one cannot resume it, and nothing you find out about the learner is
 kept. If you notice later that this conversation has no session id yet, open one before your next
 message.

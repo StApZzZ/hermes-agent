@@ -168,6 +168,7 @@ def _tutor() -> dict:
     from hermes_cli.tutor import status_view
 
     view = status_view()
+    view.pop("next_step")  # advice for the tutoring agent, not a fact about the installation
     return {**view, "due_today": len(view["due_today"])}
 
 

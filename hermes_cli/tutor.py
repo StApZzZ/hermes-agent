@@ -46,14 +46,28 @@ def status_view() -> dict:
     nodes = graph.load_graph(store.tutor_root() / "graph").nodes
     reviews = store.load_reviews()
     from hermes_cli.tutor_review import due_ids
+    open_sessions = [{key: s[key] for key in ("id", "kind", "goal", "phase", "position", "updated_at")}
+                     for s in sessions if s["status"] == "open"]
     return {
-        "open_sessions": [{key: s[key] for key in ("id", "kind", "goal", "phase", "position", "updated_at")}
-                          for s in sessions if s["status"] == "open"],
+        "open_sessions": open_sessions,
         "closed_sessions": sum(1 for s in sessions if s["status"] == "closed"),
         "propositions": len(nodes),
         "in_review": len(reviews),
         "due_today": [pid for pid in due_ids(reviews, _today()) if pid in nodes],
+        "next_step": next_step(open_sessions),
     }
+
+
+def next_step(open_sessions: list[dict]) -> str:
+    """What the tutoring agent does right after reading the status. It is said here, in the
+    command's own answer, because an agent that only read it in the skill went straight to its
+    first question and left the lesson with no session to resume from."""
+    if not open_sessions:
+        return ('No session is open. Before your first question, open one: hermes tutor start '
+                '"<the goal in the learner\'s words>" (practice: add --kind practice).')
+    latest = open_sessions[0]
+    return (f"Continue {latest['id']} if the learner's request is the same goal (hermes tutor show "
+            f"{latest['id']} --json); for a different goal open a new session with hermes tutor start.")
 
 
 def _status(args) -> int:
