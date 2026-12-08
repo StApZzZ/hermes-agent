@@ -216,6 +216,18 @@ const sidebars: SidebarsConfig = {
                 },
                 {
                   type: 'category',
+                  label: 'education',
+                  key: 'skills-bundled-education',
+                  collapsed: true,
+                  items: [
+                    'user-guide/skills/bundled/education/education-tutor',
+                    'user-guide/skills/bundled/education/education-tutor-from-work',
+                    'user-guide/skills/bundled/education/education-tutor-practice',
+                    'user-guide/skills/bundled/education/education-tutor-record',
+                  ],
+                },
+                {
+                  type: 'category',
                   label: 'email',
                   key: 'skills-bundled-email',
                   collapsed: true,

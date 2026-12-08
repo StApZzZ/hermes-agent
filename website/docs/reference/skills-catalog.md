@@ -50,6 +50,15 @@ If a skill is missing from this list but present in the repo, the catalog is reg
 |-------|-------------|------|
 | [`sdlc-review`](../user-guide/skills/bundled/devops/devops-sdlc-review.md) | Review Kanban handoffs and route verified outcomes. | `devops/sdlc-review` |
 
+## education
+
+| Skill | Description | Path |
+|-------|-------------|------|
+| [`tutor`](../user-guide/skills/bundled/education/education-tutor.md) | Teach a topic step by step from what the learner knows. | `education/tutor` |
+| [`tutor-from-work`](../user-guide/skills/bundled/education/education-tutor-from-work.md) | Learn the ideas behind work the agent just did. | `education/tutor-from-work` |
+| [`tutor-practice`](../user-guide/skills/bundled/education/education-tutor-practice.md) | Drill recall of taught ideas with graded problems. | `education/tutor-practice` |
+| [`tutor-record`](../user-guide/skills/bundled/education/education-tutor-record.md) | Read what the learner was taught before explaining. | `education/tutor-record` |
+
 ## email
 
 | Skill | Description | Path |
