@@ -250,6 +250,8 @@ class HermesClient implements vscode.Disposable {
 
     // The connection can outlive the panel by a moment (ssh reports its exit after the tab is gone).
     const post = (message: Record<string, unknown>) => {
+      this.noteChatProgress(message)
+
       if (!closed) {
         void panel.webview.postMessage(message)
       }
@@ -313,13 +315,19 @@ class HermesClient implements vscode.Disposable {
     this.chat = chat
   }
 
-  /** Tutor mode in the client: ask what to learn, then hand `/tutor …` to the chat. */
-  async startTutor(kind: 'practice' | 'teach'): Promise<void> {
-    const topic = await vscode.window.showInputBox(
-      kind === 'teach'
-        ? { placeHolder: 'e.g. why TCP needs a three-way handshake', prompt: 'What do you want to understand? (empty: continue the open lesson)' }
-        : { placeHolder: 'e.g. derivatives', prompt: 'What do you want to practise? (empty: whatever is due today)' }
-    )
+  /**
+   * Tutor mode in the client: ask what to learn, then hand `/tutor …` to the chat. A topic passed
+   * with the command (a keybinding's `args`) skips the question.
+   */
+  async startTutor(kind: 'practice' | 'teach', given?: unknown): Promise<void> {
+    const topic =
+      typeof given === 'string'
+        ? given
+        : await vscode.window.showInputBox(
+            kind === 'teach'
+              ? { placeHolder: 'e.g. why TCP needs a three-way handshake', prompt: 'What do you want to understand? (empty: continue the open lesson)' }
+              : { placeHolder: 'e.g. derivatives', prompt: 'What do you want to practise? (empty: whatever is due today)' }
+          )
 
     if (topic === undefined) {
       return
@@ -327,12 +335,37 @@ class HermesClient implements vscode.Disposable {
 
     await this.openChat(`/${kind === 'teach' ? 'tutor' : 'tutor-practice'} ${topic.trim()}`.trim())
   }
+
+  private readonly chatProgress = { agentChars: 0, status: '', turns: 0 }
+
+  private noteChatProgress(message: Record<string, unknown>): void {
+    if (message.type === 'status') {
+      this.chatProgress.status = String(message.text)
+    } else if (message.type === 'agent') {
+      this.chatProgress.agentChars += String(message.text).length
+    } else if (message.type === 'done') {
+      this.chatProgress.turns += 1
+    }
+  }
+
+  /** What the client currently knows, for another extension or a test to read. */
+  snapshot(): ClientSnapshot {
+    return { blocked: this.blocked(), chat: { ...this.chatProgress }, mirror: this.mirror, verdict: this.verdict }
+  }
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+/** The extension's `exports`: read-only state. */
+export interface ClientSnapshot {
+  blocked: boolean
+  chat: { agentChars: number; status: string; turns: number }
+  mirror: MirrorState | null
+  verdict: null | Verdict
+}
+
+export function activate(context: vscode.ExtensionContext): { snapshot(): ClientSnapshot } {
   const client = new HermesClient(context)
 
-  const commands: Record<string, () => unknown> = {
+  const commands: Record<string, (argument?: unknown) => unknown> = {
     checkIntegrations: () => client.refreshMirror(),
     openChat: () => client.openChat(),
     openMirror: () => client.openMirrorFolder(),
@@ -341,8 +374,8 @@ export function activate(context: vscode.ExtensionContext): void {
     showStatus: () => client.showStatus(),
     showTutorRecord: () => client.showTutorRecord(),
     startFromWork: () => client.openChat('/tutor-from-work'),
-    startPractice: () => client.startTutor('practice'),
-    startTutor: () => client.startTutor('teach')
+    startPractice: topic => client.startTutor('practice', topic),
+    startTutor: topic => client.startTutor('teach', topic)
   }
 
   context.subscriptions.push(
@@ -350,6 +383,8 @@ export function activate(context: vscode.ExtensionContext): void {
     ...Object.entries(commands).map(([name, run]) => vscode.commands.registerCommand(`${SECTION}.${name}`, run))
   )
   void client.startup()
+
+  return { snapshot: () => client.snapshot() }
 }
 
 export function deactivate(): void {}

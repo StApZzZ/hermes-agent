@@ -40,6 +40,10 @@ check. It also hosts a chat over ACP and the entry points of tutor mode.
 
 ## Check
 
+In a real editor: install the `.vsix` into a scratch VS Code (`code --install-extension … --extensions-dir
+… --user-data-dir …`) and drive it with `--extensionTestsPath` from a throwaway host extension; the
+extension's `exports.snapshot()` gives the verdict, the mirror state and the chat's progress.
+
 `pnpm --dir apps/vscode run check` (typecheck, vitest, eslint) and `run package` (dist + .vsix).
 An end-to-end run without a server: point `remote.sshPath` at a script that runs its last argument
 with `bash -c` under a second `HERMES_HOME`, then `node dist/cli.js --settings <file>`.
