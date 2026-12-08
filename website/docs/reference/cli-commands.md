@@ -2189,6 +2189,45 @@ Two-way sync of settings, skills and memory with Hermes on an SSH host (the host
 
 Changes on one side are copied, deletions follow unless the other side edited the file. When both sides changed, `config.yaml` keys and memory entries merge individually (a clash on one key goes to the newer file); other files keep the newer copy and save the other under `<HERMES_HOME>/sync/<host>/conflicts/`.
 
+## `hermes inventory`
+
+```bash
+hermes inventory [--json] [--section NAME]...
+```
+
+What is installed and configured in this Hermes home, as one document: Hermes version and profile, model and fallbacks, subscription CLIs, connected messaging platforms and gateway state, MCP servers, plugins, skills, cron jobs, memory provider, toolsets, profiles, spaces, `sync` hosts and the tutor record. Without `--json` it prints a short summary.
+
+The document carries no secret. `.env` appears as key names; an MCP server as its transport and the command name or URL host (arguments, headers and env are left out); a messaging bot token as a truncated SHA-256 fingerprint, so two machines can tell whether they hold the same token. A section whose subsystem fails is listed under `errors` and the rest still prints.
+
+The VS Code client (`apps/vscode`) reads it over SSH to mirror a server's setup and to compare it with the PC's.
+
+## `hermes tutor`
+
+```bash
+hermes tutor <subcommand>
+```
+
+The learner's record behind tutor mode. Tutor mode itself is the bundled `tutor`, `tutor-practice`, `tutor-from-work` and `tutor-record` skills: `/tutor <what you want to understand>` (or `/tutor-from-work` after a piece of delegated work) in any chat (CLI, messaging, ACP clients) loads the method as a user turn. The agent keeps the lesson's state through this command, so a lesson continues in a later conversation on any surface. Stored per profile under `<HERMES_HOME>/tutor/`.
+
+| Subcommand | Description |
+|------------|-------------|
+| `status [--json]` (default) | Open sessions with their phase and current plan node, propositions taught, reviews due today. |
+| `start GOAL [--kind teach\|practice]` | Open a session; prints its id. |
+| `show SESSION [--json]` | Goal, probe assessment, plan with the current node marked, recorded answers. |
+| `assess SESSION [--file F]` | Record the probe's finding (JSON: `summary` and `strands` with `strand`, `floor`, `ceiling`, `untested`). |
+| `plan set SESSION [--file F]` | Replace the lesson's dependency map. Text, one statement per line: `slug: label` or `slug -> slug`. A plan with a cycle, an unknown node or a duplicate is rejected whole, naming every defect. |
+| `plan show SESSION [--format outline\|mermaid\|json]` | The plan in teaching order. |
+| `record SESSION --type probe\|predict\|check --result right\|wrong\|unknown [--node SLUG] [--confidence N] [--note TEXT]` | One answered question. `predict` and `check` are tagged with a plan node; `unknown` is "I don't know" and carries no confidence. |
+| `problem SESSION --mode recall\|discrimination\|composition --outcome solved\|hinted\|moved_on\|surrendered [--target ID]... [--rung 0-5] [--miss CLASS] [--retest]` | One concluded practice problem. |
+| `close SESSION [--summary TEXT]` | Close a session. |
+| `graph add --name N --statement S [--alias A]... [--session ID]` | Record a proposition taught; the same statement twice is one proposition. |
+| `graph link --premise ID... --conclusion ID` | Record that the premises jointly entail the conclusion. |
+| `graph list [--session ID]`, `graph find QUERY`, `graph chains ID`, `graph export [--format json\|mermaid]` | Read the knowledge graph. |
+| `graph import-learnharness --data-dir DIR` | Copy the graph of a LearnHarness desktop app (its `graph/nodes.jsonl` and `chains.jsonl`). |
+| `review due [--limit N] [--json]`, `review add ID...`, `review rate ID again\|hard\|good\|easy` | Spaced review of propositions (SM-2 schedule). |
+
+A session's phase (`probe`, `plan`, `teach`, `practice`, `closed`) is derived from what it holds, never stored: an assessment ends the probe, the first node-tagged answer starts teaching. The latest tagged node is the current position.
+
 ## `hermes repos`
 
 ```bash
