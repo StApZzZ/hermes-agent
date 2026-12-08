@@ -51,8 +51,9 @@ It does not teach new material (that is `tutor`) and it is not an exam.
 
 ## How to Run
 
-1. `hermes tutor status --json` in `terminal`. Resume an open practice session, or open one:
-   `hermes tutor start --kind practice "<what to practise>"`.
+1. Before any words to the learner, `hermes tutor status --json` in `terminal`. Resume an open
+   practice session, or open one: `hermes tutor start --kind practice "<what to practise>"`. A
+   session that is not in the record cannot be scored or resumed.
 2. Choose targets: `hermes tutor review due --json` first (what is due today), then
    `hermes tutor graph find "<topic>"`. For a chain of reasoning, `hermes tutor graph chains <id>`
    shows what a proposition is built from and leads to.

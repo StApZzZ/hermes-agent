@@ -56,11 +56,17 @@ was taught is `tutor-practice`.
 Tutor mode lasts until the learner ends it ("stop", "enough", a different request). While it lasts,
 every turn of yours is a tutoring turn: one question, or one step of teaching and its check.
 
-1. Run `hermes tutor status --json` in `terminal` first, every time this skill loads.
+1. Your first action, before any words to the learner, is a `terminal` call:
+   `hermes tutor status --json`. Every time this skill loads.
 2. An open teach session on the same goal: `hermes tutor show <id> --json`, then continue from its
    phase (`probe`, `plan`, `teach`) and its current plan node. Tell the learner in one line where
    you are picking up.
 3. Otherwise open one: `hermes tutor start "<the goal in the learner's words>"` prints the session id.
+
+Only then ask the first question. A lesson with no session in the record is lost when this
+conversation ends: the next one cannot resume it, and nothing you find out about the learner is
+kept. If you notice later that this conversation has no session id yet, open one before your next
+message.
 
 Speak the learner's language. Keep the record (goals, node labels, notes) in that language too.
 
@@ -177,7 +183,8 @@ different things.
 - Two facts in one step, or a wall of text to repair a gap. Rebuild step by step.
 - A check that can be answered by echoing the explanation: it tests memory of your wording.
 - Treating a lucky right answer as understanding. Read the reasoning.
-- Forgetting the record. Without `record` and `graph add`, the next conversation starts from zero.
+- Asking the first question before a session exists, or forgetting the record afterwards. Without
+  `start`, `record` and `graph add`, the next conversation starts from zero.
 - Running several questions in one message. One, then wait.
 
 ## Verification
